@@ -28,7 +28,75 @@
     .cmp-line { width: 26px; height: 0; border-top: 3px solid #334155; flex: none; }
     .cmp-actions { display: flex; gap: 6px; }
     .cmp-actions button { font-size: 11px; padding: 3px 8px; }
-    #cmpMap { flex: 1; min-width: 0; }
+    .cmp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+    .cmp-tabs {
+      display: flex; gap: 4px; padding: 0 12px; background: var(--cat-surface);
+      border-bottom: 1px solid var(--cat-border); flex: none;
+    }
+    .cmp-tab {
+      background: none; border: none; padding: 9px 14px; font: inherit; font-size: 14px; font-weight: 600;
+      color: var(--cat-ink-soft); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+    }
+    .cmp-tab.active { color: var(--cat-ink); border-bottom-color: var(--cat-primary, #005ea2); }
+    .cmp-tab:focus-visible { outline: 2px solid var(--cat-primary); outline-offset: -2px; }
+    #cmpMap { flex: 1; min-width: 0; min-height: 0; }
+    #cmpMap.is-hidden { display: none; }
+    #cmpAttributes { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: none; }
+    #cmpAttributes.active { display: block; }
+    .cmp-attr-card {
+      background: var(--cat-surface); border: 1px solid var(--cat-border); border-radius: var(--cat-radius);
+      padding: 10px 12px; margin-bottom: 14px;
+    }
+    .cmp-attr-card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--cat-ink-soft); margin: 0 0 8px; }
+    .cmp-attr-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 12px; }
+    .cmp-attr-bar input[type=search] {
+      padding: 6px 8px; border: 1px solid var(--cat-border); border-radius: var(--cat-radius); font-size: 13px; min-width: 240px;
+    }
+    .cmp-attr-bar .grow { flex: 1; }
+    .cmp-attr-bar .count { color: var(--cat-ink-soft); }
+    .cmp-attr-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+    .cmp-seg { display: inline-flex; border: 1px solid var(--cat-border); border-radius: var(--cat-radius); overflow: hidden; flex: none; }
+    .cmp-seg button { font: inherit; font-size: 13px; font-weight: 600; padding: 6px 14px; border: none; background: var(--cat-surface);
+      color: var(--cat-ink-soft); cursor: pointer; }
+    .cmp-seg button + button { border-left: 1px solid var(--cat-border); }
+    .cmp-seg button.active { background: var(--cat-primary); color: #fff; }
+    .cmp-fields { flex: 1; min-width: 260px; background: var(--cat-surface); border: 1px solid var(--cat-border);
+      border-radius: var(--cat-radius); }
+    .cmp-fields summary { cursor: pointer; font-size: 13px; font-weight: 600; padding: 6px 12px; }
+    .cmp-fields summary .count { font-weight: 400; color: var(--cat-ink-soft); font-size: 12px; }
+    .cmp-fields-panel { padding: 0 12px 10px; }
+    .cmp-fields-actions { display: flex; gap: 6px; margin-bottom: 8px; }
+    .cmp-fields-actions button { font-size: 11px; padding: 3px 8px; }
+    .cmp-fields-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+    .cmp-fields-groups h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--cat-ink-soft); margin: 0 0 4px; }
+    .cmp-fields-groups label { display: flex; gap: 6px; align-items: center; font-size: 12px; padding: 1px 0; cursor: pointer; }
+    .cmp-attr-bar label { display: inline-flex; align-items: center; gap: 4px; }
+    .cmp-attr-bar select { padding: 5px 6px; border: 1px solid var(--cat-border); border-radius: var(--cat-radius); font-size: 12px; max-width: 260px; }
+    .cmp-attr-card .hint { font-size: 12px; color: var(--cat-ink-soft); margin: 6px 0 8px; }
+    .cmp-pair-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; margin: 2px 0; }
+    .cmp-pair-stats b { font-variant-numeric: tabular-nums; }
+    table.cmp-pairs th.grp { text-align: center; border-left: 2px solid var(--cat-border); cursor: default; }
+    table.cmp-pairs th.side, table.cmp-pairs td.a { border-left: 2px solid var(--cat-border); }
+    table.cmp-pairs thead tr:nth-child(2) th { top: 27px; }
+    table.cmp-pairs td.diff { background: rgba(194, 133, 12, 0.16); font-weight: 700; }
+    table.cmp-pairs tr.only td { color: var(--cat-ink-soft); }
+    table.cmp-pairs td.tag { font-size: 11px; }
+    .cmp-tablewrap { overflow: auto; max-height: 70vh; border: 1px solid var(--cat-border); border-radius: var(--cat-radius); }
+    table.cmp-table { border-collapse: collapse; font-size: 12px; width: 100%; }
+    table.cmp-table th, table.cmp-table td {
+      padding: 5px 8px; border-bottom: 1px solid var(--cat-border); text-align: left; white-space: nowrap;
+    }
+    table.cmp-table th {
+      position: sticky; top: 0; z-index: 1; background: var(--cat-surface-alt); color: var(--cat-ink-soft);
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.3px; cursor: pointer; user-select: none;
+    }
+    table.cmp-table th.sorted::after { content: attr(data-dir); margin-left: 4px; }
+    table.cmp-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    table.cmp-table tbody tr { cursor: pointer; }
+    table.cmp-table tbody tr:hover { background: var(--cat-surface-alt); }
+    table.cmp-table td.blank { color: var(--cat-ink-soft); }
+    table.cmp-summary th { cursor: default; }
+    table.cmp-summary tbody tr { cursor: default; }
     #cmpStatus { font-size: 12px; color: var(--cat-ink-soft); min-height: 16px; }
     .cmp-empty { font-size: 12px; color: var(--cat-ink-soft); }
     .cmp-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; margin: 6px 0; }
@@ -47,9 +115,10 @@
     @media (max-width: 720px) {
       .cmp-shell { flex-direction: column; }
       .cmp-side { width: 100%; max-height: 45vh; border-right: none; border-bottom: 1px solid var(--cat-border); }
-      #cmpMap { min-height: 55vh; }
+      .cmp-main { min-height: 55vh; }
     }
   </style>
+  <script src="js/cat-date-utils.js?v=v19"></script>
 </head>
 <body>
   <div class="cmp-shell">
@@ -125,7 +194,90 @@
 
       <div id="cmpStatus"></div>
     </aside>
-    <div id="cmpMap"></div>
+    <div class="cmp-main">
+      <div class="cmp-tabs" role="tablist" aria-label="Compare views">
+        <button type="button" class="cmp-tab active" role="tab" aria-selected="true" data-tab="map" id="cmpTabMap">Map</button>
+        <button type="button" class="cmp-tab" role="tab" aria-selected="false" data-tab="attributes" id="cmpTabAttr">Attributes</button>
+      </div>
+      <div id="cmpMap" role="tabpanel" aria-labelledby="cmpTabMap"></div>
+      <div id="cmpAttributes" role="tabpanel" aria-labelledby="cmpTabAttr">
+        <div class="cmp-attr-top">
+          <div class="cmp-seg" role="tablist" aria-label="Attribute views">
+            <button type="button" class="active" data-view="pairs">Side by side</button>
+            <button type="button" data-view="list">All colonies</button>
+          </div>
+          <details class="cmp-fields" id="cmpFieldsBox">
+            <summary>Fields <span id="cmpFieldCount" class="count"></span></summary>
+            <div class="cmp-fields-panel">
+              <div class="cmp-fields-actions">
+                <button type="button" class="cat-btn cat-btn--secondary" data-fields="default">Default</button>
+                <button type="button" class="cat-btn cat-btn--secondary" data-fields="all">All</button>
+                <button type="button" class="cat-btn cat-btn--secondary" data-fields="none">None</button>
+              </div>
+              <div class="cmp-fields-groups" id="cmpFieldGroups"></div>
+            </div>
+          </details>
+        </div>
+
+        <div id="cmpViewPairs">
+          <section class="cmp-attr-card">
+            <h2>Side by side</h2>
+            <div class="cmp-attr-bar">
+              <label>A <select id="cmpPairA"></select></label>
+              <button type="button" class="cat-btn cat-btn--secondary" id="cmpPairSwap" title="Swap A and B">⇄</button>
+              <label>B <select id="cmpPairB"></select></label>
+              <label title="How much two colonies must overlap (intersection ÷ union; lines as the circle they span) to count as the same colony">Min overlap
+                <select id="cmpPairIou">
+                  <option value="0.1">10%</option><option value="0.3" selected>30%</option>
+                  <option value="0.5">50%</option><option value="0.7">70%</option>
+                </select></label>
+              <label>Show
+                <select id="cmpPairShow">
+                  <option value="all">All rows</option>
+                  <option value="diff">Matched with differences</option>
+                  <option value="same">Matched, identical</option>
+                  <option value="only_a">Only in A</option>
+                  <option value="only_b">Only in B</option>
+                  <option value="close">Close calls (check on map)</option>
+                </select></label>
+              <span class="grow"></span>
+              <button type="button" class="cat-btn cat-btn--secondary" id="cmpPairCsv">Download CSV</button>
+            </div>
+            <div class="cmp-pair-stats" id="cmpPairStats"></div>
+            <p class="hint">Colonies are paired by where they are, not by colony ID or drawing order. Outlines pair by
+              overlap; a diameter line counts as the circle it spans (⌀), so lines drawn at different angles across the
+              same colony still pair. <b style="color:var(--cat-error)">?</b> marks a close call where another colony
+              overlapped almost as well. Differing values are highlighted; click a row to see both on the map.</p>
+            <div class="cmp-tablewrap">
+              <table class="cmp-table cmp-pairs" id="cmpPairTable"></table>
+            </div>
+          </section>
+        </div>
+
+        <div id="cmpViewList" style="display:none;">
+          <section class="cmp-attr-card">
+            <h2>Per-project summary</h2>
+            <div class="cmp-tablewrap" style="max-height:none;">
+              <table class="cmp-table cmp-summary" id="cmpSummaryTable"></table>
+            </div>
+            <div class="cmp-empty" id="cmpSummaryEmpty" style="margin-top:6px;"></div>
+          </section>
+          <section class="cmp-attr-card">
+            <h2>All colonies</h2>
+            <div class="cmp-attr-bar">
+              <input type="search" id="cmpAttrFilter" placeholder="Filter rows (species, annotator, condition…)" aria-label="Filter colonies">
+              <span class="count" id="cmpAttrCount"></span>
+              <span class="grow"></span>
+              <button type="button" class="cat-btn cat-btn--secondary" id="cmpAttrCsv">Download CSV</button>
+            </div>
+            <p class="hint">Follows the sidebar: ticked projects, annotators and species. Click a header to sort, a row to show it on the map.</p>
+            <div class="cmp-tablewrap">
+              <table class="cmp-table" id="cmpAttrTable"></table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>

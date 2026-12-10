@@ -253,7 +253,7 @@
       ['Region', site.region || '—'],
       ['Island', v.island || '—'],
       ['Depth', site.depth_bin || '—'],
-      ['Survey date', v.survey_date || '—'],
+      ['Survey date', v.survey_date ? catFormatDate(v.survey_date) : '—'],
       ['Cruise leg', v.cruise_leg || '—'],
       ['Survey type', v.survey_type || '—'],
       ['COG status', site.has_cog ? 'Available' : 'Not yet converted'],

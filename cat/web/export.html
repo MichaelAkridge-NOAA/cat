@@ -81,7 +81,46 @@
     .export-note {
       font-size: 12px; color: var(--cat-ink-soft); margin-top: var(--cat-space-2);
     }
+
+    /* Report builder */
+    .rb-card {
+      background: var(--cat-surface); border: 1px solid var(--cat-border); border-radius: var(--cat-radius);
+      padding: var(--cat-space-3) var(--cat-space-4); margin-bottom: var(--cat-space-4);
+    }
+    .rb-card h3 { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
+    .rb-card .rb-help { font-size: 12px; color: var(--cat-ink-soft); margin-bottom: var(--cat-space-3); line-height: 1.5; }
+    .rb-mode { display: flex; flex-wrap: wrap; gap: var(--cat-space-4); font-size: 13px; margin-bottom: var(--cat-space-3); }
+    .rb-mode label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .rb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cat-space-2); margin-bottom: var(--cat-space-3); }
+    .rb-toolbar .rb-count { font-size: 12px; color: var(--cat-ink-soft); margin-left: auto; }
+    .rb-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--cat-space-3); }
+    .rb-group { border: 1px solid var(--cat-border); border-radius: var(--cat-radius); padding: 8px 10px; }
+    .rb-group-title {
+      display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.4px; color: var(--cat-ink-soft); margin-bottom: 6px;
+    }
+    .rb-group-title button { font: inherit; font-size: 11px; text-transform: none; letter-spacing: 0; font-weight: 600;
+      background: none; border: none; color: var(--cat-primary); cursor: pointer; padding: 0; }
+    .rb-col { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 0; cursor: pointer;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .rb-col .rb-std { font-family: var(--cat-font); font-size: 10px; color: var(--cat-ink-soft);
+      border: 1px solid var(--cat-border); border-radius: 3px; padding: 0 4px; margin-left: auto; }
+    .rb-disabled { opacity: 0.45; pointer-events: none; }
+    .rb-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--cat-space-3); }
+    .rb-pick { border: 1px solid var(--cat-border); border-radius: var(--cat-radius); padding: 8px 10px; }
+    .rb-pick-list { max-height: 150px; overflow-y: auto; font-size: 12px; }
+    .rb-pick-list label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+    .rb-pick-empty { font-size: 12px; color: var(--cat-ink-soft); }
+    .rb-pick select { width: 100%; padding: 6px 8px; border: 1px solid var(--cat-border); border-radius: var(--cat-radius);
+      background: var(--cat-surface); color: var(--cat-ink); font-size: 13px; }
+    .export-actions-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: var(--cat-space-2);
+      padding: var(--cat-space-3) var(--cat-space-4); margin-bottom: var(--cat-space-2);
+      background: var(--cat-surface); border: 1px solid var(--cat-border); border-radius: var(--cat-radius);
+    }
+    .export-actions-bar .rb-summary { font-size: 12px; color: var(--cat-ink-soft); margin-left: auto; }
   </style>
+  <script src="js/cat-date-utils.js?v=v19"></script>
 </head>
 <body>
   <div class="header-band">
@@ -90,7 +129,7 @@
       <div class="brand">
         <span class="acronym">CAT</span>
         <span class="full-name">Export Data</span>
-        <span class="tagline">Download annotation data for one or more projects, filtered by region and/or year.</span>
+        <span class="tagline">Download annotation data for one or more projects: pick the projects, the columns (standard export names) and which rows to include.</span>
       </div>
     </div>
   </div>
@@ -117,25 +156,7 @@
 
       <div class="export-titlebar">
         <h2>Projects</h2>
-        <div class="export-actions">
-          <button id="exportGeojsonBtn" class="cat-btn cat-btn--primary" type="button">
-            <svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#download"/></svg> Export GeoJSON
-          </button>
-          <button id="exportCsvBtn" class="cat-btn cat-btn--outline" type="button">
-            <svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#download"/></svg> Export CSV
-          </button>
-          <button id="exportGdbBtn" class="cat-btn cat-btn--outline" type="button"
-                  title="Esri File Geodatabase (zipped .gdb): one feature class per geometry type plus a projects table. Unzip, then add the .gdb in ArcGIS Pro.">
-            <svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#download"/></svg> ArcGIS Geodatabase
-          </button>
-          <button id="exportGpkgBtn" class="cat-btn cat-btn--outline" type="button"
-                  title="GeoPackage: same layers as the geodatabase in one file (ArcGIS Pro, QGIS).">
-            <svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#download"/></svg> GeoPackage
-          </button>
-        </div>
       </div>
-
-      <div id="exportError" style="display:none;"></div>
 
       <div class="export-list-controls">
         <label><input type="checkbox" id="exportSelectAll"> Select all shown</label>
@@ -163,6 +184,71 @@
         can see, not just the ones currently listed). Check one or more projects to export exactly those, regardless
         of filters.
       </p>
+
+      <h2 style="font-size:18px;font-weight:700;margin:var(--cat-space-4) 0 var(--cat-space-3);">Report builder</h2>
+
+      <section class="rb-card" aria-labelledby="rbColsTitle">
+        <h3 id="rbColsTitle">Columns</h3>
+        <div class="rb-mode" role="radiogroup" aria-label="Export columns">
+          <label><input type="radio" name="rbMode" value="report" checked> Report columns (choose below, standard export names)</label>
+          <label><input type="radio" name="rbMode" value="full"> Full export (every stored field, original names)</label>
+        </div>
+        <div id="rbColumnsBody">
+          <div class="rb-toolbar">
+            <button type="button" class="cat-btn cat-btn--primary" id="rbPresetStandard">Standard</button>
+            <button type="button" class="cat-btn cat-btn--outline" id="rbPresetAll">All</button>
+            <button type="button" class="cat-btn cat-btn--outline" id="rbPresetNone">Clear</button>
+            <span class="rb-count" id="rbColCount"></span>
+          </div>
+          <div class="rb-groups" id="rbColumnGroups"></div>
+          <p class="rb-help" style="margin:var(--cat-space-3) 0 0;">
+            Columns are written in the standard order. RD<em>n</em> = recent-dead cause, RDEXTENT<em>n</em> = recent-dead %,
+            SEGAREA = SEGLENGTH × SEGWIDTH, COLONY_ID = CAT annotation id, GENUS_CODE from the species list,
+            SITEVISITID from the site-visit table (blank until that table carries one).
+          </p>
+        </div>
+      </section>
+
+      <section class="rb-card" aria-labelledby="rbRowsTitle">
+        <h3 id="rbRowsTitle">Rows</h3>
+        <p class="rb-help">Narrow which annotations go into the file. Nothing ticked in a list = no filter on it.
+          The lists show values found in the selected projects.</p>
+        <div class="rb-rows">
+          <div class="rb-pick"><div class="rb-group-title">Site <button type="button" data-clear="rbSites">Clear</button></div>
+            <div class="rb-pick-list" id="rbSites"></div></div>
+          <div class="rb-pick"><div class="rb-group-title">Analyst <button type="button" data-clear="rbAnalysts">Clear</button></div>
+            <div class="rb-pick-list" id="rbAnalysts"></div></div>
+          <div class="rb-pick"><div class="rb-group-title">Transect <button type="button" data-clear="rbTransects">Clear</button></div>
+            <div class="rb-pick-list" id="rbTransects"></div></div>
+          <div class="rb-pick"><div class="rb-group-title"><label for="rbColonyType">Colony type</label></div>
+            <select id="rbColonyType">
+              <option value="all">All annotations</option>
+              <option value="adult">Adults only (not juvenile / remnant / no colony)</option>
+              <option value="juvenile">Juveniles only</option>
+              <option value="remnant">Remnants only</option>
+              <option value="no_colony">No-colony rows only</option>
+            </select></div>
+        </div>
+      </section>
+
+      <div id="exportError" style="display:none;"></div>
+      <div class="export-actions-bar">
+          <button id="exportGeojsonBtn" class="cat-btn cat-btn--primary" type="button">
+            <svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#download"/></svg> Export GeoJSON
+          </button>
+          <button id="exportCsvBtn" class="cat-btn cat-btn--outline" type="button">
+            <svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#download"/></svg> Export CSV
+          </button>
+          <button id="exportGdbBtn" class="cat-btn cat-btn--outline" type="button"
+                  title="Esri File Geodatabase (zipped .gdb): one feature class per geometry type plus a projects table. Unzip, then add the .gdb in ArcGIS Pro.">
+            <svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#download"/></svg> ArcGIS Geodatabase
+          </button>
+          <button id="exportGpkgBtn" class="cat-btn cat-btn--outline" type="button"
+                  title="GeoPackage: same layers as the geodatabase in one file (ArcGIS Pro, QGIS).">
+            <svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#download"/></svg> GeoPackage
+          </button>
+        <span class="rb-summary" id="rbSummary"></span>
+      </div>
     </main>
 
     <footer class="cat-footer">

@@ -495,6 +495,7 @@
     .modal-cog-uri { font-family: monospace; font-size: 11px; background: #f8f9fa; padding: 8px; border-radius: 4px; word-break: break-all; color: #1e3a8a; }
     .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
   </style>
+  <script src="js/cat-date-utils.js?v=v19"></script>
 </head>
 <body>
   <div class="container" style="margin-top: 24px;">
@@ -2188,7 +2189,7 @@
       }
 
       listContainer.innerHTML = projects.map((project) => {
-        const created = project.created_at ? new Date(project.created_at).toLocaleString() : 'Unknown';
+        const created = project.created_at ? catFormatDateTime(project.created_at) : 'Unknown';
         const site = project.site || '-';
         const observer = project.observer || '-';
         // observer is free-text on the project (may be typed by anyone, or
@@ -2257,7 +2258,7 @@
         const lastTouched = project.last_annotated_at || project.updated_at || null;
         if (lastTouched) {
           const rel = relativeTime(lastTouched);
-          if (rel) chips.push(chip(rel, 'muted', new Date(lastTouched).toLocaleString()));
+          if (rel) chips.push(chip(rel, 'muted', catFormatDateTime(lastTouched)));
         }
 
         // Completeness bar. incomplete_count is ABSENT (not 0) when the
@@ -2363,9 +2364,9 @@
         const auditEl = document.getElementById('dbEditAuditInfo');
         if (auditEl) {
           const createdBy = project.owner_display_name || project.owner_username || 'unassigned';
-          const createdAt = project.created_at ? new Date(project.created_at).toLocaleString() : 'unknown';
+          const createdAt = project.created_at ? catFormatDateTime(project.created_at) : 'unknown';
           const modBy = project.last_mod_by_display_name || project.last_mod_by_username;
-          const modAt = project.updated_at ? new Date(project.updated_at).toLocaleString() : null;
+          const modAt = project.updated_at ? catFormatDateTime(project.updated_at) : null;
           let text = `Created by ${createdBy} on ${createdAt}`;
           if (modBy && modAt) text += ` • Last modified by ${modBy} on ${modAt}`;
           auditEl.textContent = text;
@@ -2690,7 +2691,7 @@
       listEl.style.display = 'block';
 
       listEl.innerHTML = layerManagerLayers.map((layer, idx) => {
-        const dateStr = layer.created_at ? new Date(layer.created_at).toLocaleDateString() : '';
+        const dateStr = layer.created_at ? catFormatDate(layer.created_at) : '';
         const checked = layer.is_active ? 'checked' : '';
         const nameColor = layer.is_active ? '#0f172a' : '#94a3b8';
         return `
@@ -3740,7 +3741,7 @@
         cruise: document.getElementById('cruiseId').value || '',
         year: parseInt(document.getElementById('year').value) || new Date().getFullYear(),
         region: document.getElementById('region').value || '',
-        created_date: new Date().toISOString().split('T')[0],
+        created_date: catFormatDate(new Date()),
         annotations_file: `${projectNameSafe}_annotations.json`,
         tif_files: tifFiles.map(tif => ({
           id: tif.id,

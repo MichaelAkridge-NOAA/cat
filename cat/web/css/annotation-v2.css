@@ -485,3 +485,283 @@ html.cat-popout-panel .annotation-panel .resize-handle {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* ===================================================================
+   Collapsible Form / Table section headers — high contrast.
+   Testers couldn't see the old near-white (#f8f9fa) bars or the 10px
+   arrow, so these are now solid primary bars with a real toggle button.
+   =================================================================== */
+#annotationFormPanel .form-section-header,
+#annotationFormPanel .annotations-list-header {
+  background: var(--cat-primary, #005ea2);
+  color: #fff;
+  border: 1px solid var(--cat-primary-dark, #1a4480);
+  padding: 7px 10px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+#annotationFormPanel .form-section-header:hover,
+#annotationFormPanel .annotations-list-header:hover {
+  background: var(--cat-primary-dark, #1a4480);
+}
+#annotationFormPanel .form-section-title,
+#annotationFormPanel .annotations-list-title { color: #fff; }
+#annotationFormPanel .form-section-header .save-hint { color: rgba(255, 255, 255, 0.9); font-size: 10px; }
+#annotationFormPanel .form-section-header .save-hint-kbd { color: #1b1b1b; }
+#annotationFormPanel .form-section-header .section-collapse-icon,
+#annotationFormPanel .annotations-list-header .section-collapse-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; font-size: 13px; line-height: 1;
+  color: #fff; background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.6); border-radius: 4px;
+  cursor: pointer; flex-shrink: 0;
+}
+#annotationFormPanel .form-section-header .section-collapse-icon:hover,
+#annotationFormPanel .annotations-list-header .section-collapse-icon:hover {
+  background: rgba(255, 255, 255, 0.35);
+}
+#annotationFormPanel .form-section-header .popout-btn {
+  color: #fff; border-color: rgba(255, 255, 255, 0.7); background: rgba(255, 255, 255, 0.12);
+}
+#annotationFormPanel .form-section-header .popout-btn:hover { background: rgba(255, 255, 255, 0.3); }
+
+/* ===================================================================
+   Popout window: resizable / hideable form, table fills the rest.
+   The panel is a 100vh flex column (annotation-popout-boot.js); the
+   splitter (#popoutSplitter, built in annotation-runtime-popout.js)
+   sets --popout-form-h. Each section scrolls on its own.
+   =================================================================== */
+html.cat-popout-panel #annotationFormPanel > * { flex: 0 0 auto; }
+html.cat-popout-panel #annotationFormPanel > .form-section-wrap {
+  display: flex; flex-direction: column; min-height: 0;
+  max-height: var(--popout-form-h, 45vh);
+  margin-bottom: 0;
+}
+html.cat-popout-panel #annotationFormPanel > .form-section-wrap.popout-form-hidden { display: none; }
+html.cat-popout-panel #formSectionContent {
+  flex: 1 1 auto; min-height: 0; max-height: none; overflow: auto; margin-top: 0;
+}
+html.cat-popout-panel #formSectionContent.collapsed { display: none; }
+html.cat-popout-panel #annotationFormPanel > .annotations-list-wrap {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; margin-bottom: 0;
+}
+html.cat-popout-panel #annotationsListSectionContent {
+  flex: 1 1 auto; min-height: 0; max-height: none; display: flex; flex-direction: column; overflow: hidden;
+}
+html.cat-popout-panel #annotationsListSectionContent.collapsed { display: none; }
+html.cat-popout-panel #annotationsListSectionContent > * { flex: 0 0 auto; }
+html.cat-popout-panel #annotationsListSectionContent > .annotation-table-container {
+  flex: 1 1 auto; min-height: 60px; max-height: none !important;
+}
+/* The splitter replaces the S/M/L/XL/MAX presets here: the table always
+   fills whatever the form leaves. */
+html.cat-popout-panel #v2TableSizeControls { display: none !important; }
+
+#popoutSplitter {
+  height: 10px; margin: 4px 0; cursor: row-resize; border-radius: 4px;
+  background: #c9d6e8; position: relative; user-select: none; touch-action: none;
+}
+#popoutSplitter::after {
+  content: ''; position: absolute; left: 50%; top: 3px; width: 48px; height: 4px;
+  margin-left: -24px; border-radius: 2px; background: #5b7aa6;
+}
+#popoutSplitter:hover, #popoutSplitter.dragging { background: var(--cat-primary, #005ea2); }
+#popoutSplitter:hover::after, #popoutSplitter.dragging::after { background: #fff; }
+.popout-form-hidden ~ #popoutSplitter { display: none; }
+
+.popout-layout-controls { display: inline-flex; align-items: center; gap: 4px; }
+.popout-layout-controls .plc-label { color: #495057; font-weight: 600; }
+.popout-layout-controls button {
+  padding: 2px 8px; font-size: 11px; font-weight: 600; cursor: pointer; border-radius: 3px;
+  border: 1px solid var(--cat-primary, #005ea2); background: #fff; color: var(--cat-primary, #005ea2);
+}
+.popout-layout-controls button:hover,
+.popout-layout-controls button.active { background: var(--cat-primary, #005ea2); color: #fff; }
+
+/* Table S/M/L buttons sit on the (now primary-blue) table header bar. */
+#annotationFormPanel .annotations-list-header .table-size-btn {
+  background: rgba(255, 255, 255, 0.15); color: #fff; border-color: rgba(255, 255, 255, 0.6);
+}
+#annotationFormPanel .annotations-list-header .table-size-btn:hover,
+#annotationFormPanel .annotations-list-header .table-size-btn.active {
+  background: #fff; color: var(--cat-primary, #005ea2); border-color: #fff;
+}
+
+/* Drawing-mode pill inside the (blue) form header: keep it a visible badge. */
+#annotationFormPanel .form-section-header .drawing-mode-indicator { background: #fff; color: var(--cat-primary, #005ea2); }
+
+/* Slimmer header bars (tester feedback: easy to see, but too tall). */
+#annotationFormPanel .form-section-header,
+#annotationFormPanel .annotations-list-header {
+  padding: 3px 8px; min-height: 0; margin-bottom: 4px;
+}
+#annotationFormPanel .form-section-title,
+#annotationFormPanel .annotations-list-title { font-size: 13px; line-height: 1.3; }
+#annotationFormPanel .form-section-header .section-collapse-icon,
+#annotationFormPanel .annotations-list-header .section-collapse-icon {
+  width: 20px; height: 20px; font-size: 11px;
+}
+#annotationFormPanel .form-section-header .popout-btn { padding: 1px 6px; }
+
+/* Popout "Draw a shape on the main map" — a compact one-line notice
+   instead of a 60px-padded block with a 36px icon. */
+#popoutWaitingIndicator.visible {
+  display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px; margin: 0 0 4px; text-align: left;
+  background: #eef4fb; border: 1px dashed #9db8d9; border-radius: 4px; font-size: 12px;
+}
+#popoutWaitingIndicator .popout-waiting-icon { font-size: 16px; margin: 0; }
+#popoutWaitingIndicator .popout-waiting-title { font-weight: 600; }
+#popoutWaitingIndicator .popout-waiting-sub { font-size: 11px; color: #5b6b7f; margin: 0; }
+
+/* Panel popped out while docked right: hand the reserved strip back to the
+   map (otherwise a blank white column stays where the panel was). */
+body.layout-docked.cat-panel-popped-out #map { right: 0; }
+body.layout-docked.cat-panel-popped-out .navbar { right: 10px; }
+body.layout-docked.cat-panel-popped-out #layout-resize-handle { display: none; }
+
+/* ===================================================================
+   Column chooser popup (⚙ Columns) — centred, always fully on screen.
+   =================================================================== */
+.v2-colpicker-overlay {
+  position: fixed; inset: 0; z-index: 11000;
+  background: rgba(15, 23, 42, 0.45);
+  align-items: center; justify-content: center; padding: 16px;
+}
+.v2-colpicker {
+  background: #fff; border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+  width: min(860px, 100%); max-height: calc(100vh - 32px);
+  display: flex; flex-direction: column; overflow: hidden; font-size: 13px; color: #1e293b;
+}
+.v2-colpicker-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px; background: var(--cat-primary, #005ea2); color: #fff;
+}
+.v2-colpicker-head h3 { margin: 0; font-size: 15px; color: #fff; }
+.v2-colpicker-count { font-weight: 400; font-size: 12px; opacity: 0.9; }
+.v2-colpicker-close {
+  background: rgba(255, 255, 255, 0.15); color: #fff; border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 4px; width: 26px; height: 26px; cursor: pointer; font-size: 13px;
+}
+.v2-colpicker-close:hover { background: rgba(255, 255, 255, 0.35); }
+.v2-colpicker-tools {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 10px 14px; border-bottom: 1px solid #e2e8f0;
+}
+.v2-colpicker-search {
+  flex: 1 1 200px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;
+}
+.v2-colpicker-presets { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.v2-colpicker-presets button {
+  padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; border-radius: 4px;
+  border: 1px solid var(--cat-primary, #005ea2); background: #fff; color: var(--cat-primary, #005ea2);
+}
+.v2-colpicker-presets button:hover { background: var(--cat-primary, #005ea2); color: #fff; }
+.v2-colpicker-grid {
+  /* Columns flow into as many 190px tracks as fit, so ~35 fields need
+     little or no scrolling; it still scrolls on a very small window. */
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 2px 12px; padding: 10px 14px;
+}
+.v2-colpicker-item {
+  display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 4px;
+  cursor: pointer; font-size: 13px; color: #334155;
+}
+.v2-colpicker-item:hover { background: #eef4fb; }
+.v2-colpicker-item input { margin: 0; width: 15px; height: 15px; cursor: pointer; }
+.v2-colpicker-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 14px; border-top: 1px solid #e2e8f0; background: #f8fafc;
+}
+.v2-colpicker-hint { font-size: 11px; color: #64748b; }
+.v2-colpicker-foot .v2-colpicker-done { width: auto; flex: 0 0 auto; padding: 6px 22px; margin: 0; }
+
+/* ===================================================================
+   Floating bottom panel with a user-dragged height (.panel-user-sized,
+   set by the top-edge handle in v2-table.js). The panel takes exactly
+   --float-panel-h; the form scrolls if it needs to, and the table grows
+   to fill everything else — so it can be made tall even when there are
+   few or no annotations. Docked and pop-out layouts are excluded: they
+   size the panel themselves.
+   =================================================================== */
+body:not(.layout-docked) .annotation-panel.panel-user-sized {
+  height: var(--float-panel-h);
+  max-height: var(--float-panel-h);
+  overflow: visible; /* form + table scroll themselves; hidden would clip the drag handle */
+}
+body:not(.layout-docked) .annotation-panel.panel-user-sized > * { flex: 0 0 auto; }
+body:not(.layout-docked) .annotation-panel.panel-user-sized > .form-section-wrap {
+  flex: 0 1 auto; min-height: 0; overflow-y: auto;
+}
+body:not(.layout-docked) .annotation-panel.panel-user-sized > .annotations-list-wrap {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+}
+body:not(.layout-docked) .annotation-panel.panel-user-sized > .annotations-list-wrap:has(> .section-content.collapsed) {
+  flex: 0 0 auto;
+}
+body:not(.layout-docked) .annotation-panel.panel-user-sized #annotationsListSectionContent:not(.collapsed) {
+  flex: 1 1 auto; min-height: 0; max-height: none; display: flex; flex-direction: column;
+}
+body:not(.layout-docked) .annotation-panel.panel-user-sized #annotationsListSectionContent > * { flex: 0 0 auto; }
+body:not(.layout-docked) .annotation-panel.panel-user-sized #annotationsListSectionContent > .annotation-table-container {
+  flex: 1 1 auto; min-height: 60px; max-height: none !important;
+}
+/* The panel is shown with an inline display:block (annotation-runtime-*),
+   which would stop it being a flex column and the table from stretching.
+   Force flex only while user-sized AND not hidden, so hide/show still works. */
+body:not(.layout-docked) .annotation-panel.panel-user-sized:not([style*="display: none"]):not([style*="display:none"]) {
+  display: flex !important; flex-direction: column;
+}
+
+/* ↻ Refresh map & table (catRefreshAll): spin while running. */
+@keyframes cat-spin { to { transform: rotate(360deg); } }
+#refreshAllBtn.is-refreshing .cat-icon,
+.popout-refresh-btn.is-refreshing { animation: cat-spin 0.8s linear infinite; }
+#refreshAllBtn.is-refreshing { cursor: progress; opacity: 1; }
+.popout-refresh-btn { display:inline-block; }
+
+/* ── Drawing / measuring readout (Leaflet.draw tooltip) ──
+   The stock tooltip is 50%-transparent black with the length in pale pink
+   (#f8d5e4), which disappears over reef imagery. Solid dark box, white
+   instructions, and the measurement itself in bold bright yellow. */
+.leaflet-container .leaflet-draw-tooltip {
+  background: rgba(17, 24, 39, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font: 13px/18px system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  padding: 5px 9px;
+}
+.leaflet-container .leaflet-draw-tooltip:before { border-right-color: rgba(17, 24, 39, 0.92); }
+.leaflet-container .leaflet-draw-tooltip-subtext {
+  color: #fde047;
+  font-weight: 700;
+  font-size: 14px;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.6);
+}
+/* Keep the "can't do that" tooltip clearly red. */
+.leaflet-container .leaflet-error-draw-tooltip { background: #f2dede; border-color: #e6b6bd; color: #b94a48; }
+.leaflet-container .leaflet-error-draw-tooltip:before { border-right-color: #e6b6bd; }
+
+/* ── Measure tool (annotation-runtime-measure.js) ── */
+.cat-measure-control { position: relative; }
+.cat-measure-control > a#catMeasureBtn { font-size: 16px; line-height: 30px; text-align: center; text-decoration: none; }
+.cat-measure-control > a#catMeasureBtn.active { background: #fde047; }
+.cat-measure-menu {
+  position: absolute; right: 36px; top: 0; z-index: 1000; min-width: 190px;
+  background: #fff; border: 1px solid #d1d5db; border-radius: 6px; padding: 4px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.25);
+}
+.cat-measure-menu button {
+  display: block; width: 100%; text-align: left; border: 0; background: none;
+  padding: 6px 8px; border-radius: 4px; font-size: 13px; cursor: pointer; color: #111827;
+}
+.cat-measure-menu button:hover:not(:disabled) { background: #eef2ff; }
+.cat-measure-menu button:disabled { color: #9ca3af; cursor: default; }
+.cat-measure-hint { font-size: 11px; color: #6b7280; padding: 2px 8px 4px; }
+.leaflet-tooltip.cat-measure-label {
+  background: rgba(17, 24, 39, 0.92); color: #fde047; font-weight: 700; font-size: 13px;
+  border: 1px solid rgba(255,255,255,.35); border-radius: 4px; padding: 3px 7px;
+  box-shadow: 0 2px 6px rgba(0,0,0,.4); white-space: nowrap;
+}
+.leaflet-tooltip.cat-measure-label::before { display: none; }

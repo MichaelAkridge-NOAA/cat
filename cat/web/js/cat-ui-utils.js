@@ -60,7 +60,10 @@
         overlay.style.display = 'none';
         okBtn.removeEventListener('click', onOk);
         cancelBtn.removeEventListener('click', onCancel);
-        document.removeEventListener('keydown', onKey);
+        // Must match the capture flag it was added with, or it is never
+        // removed: every later Enter/Escape on the page was swallowed and
+        // could resolve/close a newer confirm dialog.
+        document.removeEventListener('keydown', onKey, { capture: true });
         resolve(result);
       }
       function onOk() { cleanup(true); }
@@ -443,3 +446,29 @@ window.catFetch = catFetch;
     });
   };
 })();
+
+// ─── Line length ───────────────────────────────────────────────────────────
+// Geodesic length in metres of a LineString / MultiLineString GeoJSON
+// geometry (or Feature), rounded to 3 dp. null for any other type. Used at
+// create time AND after every geometry edit so line_length_m never goes stale.
+window.computeLineLengthM = function (geometry) {
+  const g = geometry && geometry.type === 'Feature' ? geometry.geometry : geometry;
+  if (!g || !g.coordinates || typeof L === 'undefined') return null;
+  const lineLen = coords => {
+    let m = 0;
+    for (let i = 0; i < coords.length - 1; i++) {
+      m += L.latLng(coords[i][1], coords[i][0]).distanceTo(L.latLng(coords[i + 1][1], coords[i + 1][0]));
+    }
+    return m;
+  };
+  let meters;
+  if (g.type === 'LineString') {
+    if (g.coordinates.length < 2) return null;
+    meters = lineLen(g.coordinates);
+  } else if (g.type === 'MultiLineString') {
+    meters = g.coordinates.reduce((sum, c) => sum + (c && c.length >= 2 ? lineLen(c) : 0), 0);
+  } else {
+    return null;
+  }
+  return parseFloat(meters.toFixed(3));
+};

@@ -27,6 +27,7 @@
       color: var(--cat-ink); cursor: pointer; text-decoration: none; display: inline-block; }
     .export-btn:hover { background: var(--cat-surface-alt); }
   </style>
+  <script src="js/cat-date-utils.js?v=v19"></script>
 </head>
 <body>
   <div class="container">
@@ -102,7 +103,7 @@
     var recentEmpty = document.getElementById('recentEmpty');
 
     function fmtTime(ts) {
-      return new Date(ts * 1000).toLocaleTimeString();
+      return catFormatTime(ts * 1000, true);
     }
 
     function render(data) {

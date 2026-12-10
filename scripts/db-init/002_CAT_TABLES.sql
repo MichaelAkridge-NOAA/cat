@@ -336,7 +336,7 @@ BEGIN
 
 -- block 18
 BEGIN
-        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (depth_bin VARCHAR2(10))';
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (sitevisitid VARCHAR2(120))';
     EXCEPTION
         WHEN OTHERS THEN
             IF SQLCODE != -1430 THEN RAISE; END IF;
@@ -345,7 +345,7 @@ BEGIN
 
 -- block 19
 BEGIN
-        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (piclea_file_path VARCHAR2(2000))';
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (depth_bin VARCHAR2(10))';
     EXCEPTION
         WHEN OTHERS THEN
             IF SQLCODE != -1430 THEN RAISE; END IF;
@@ -354,7 +354,7 @@ BEGIN
 
 -- block 20
 BEGIN
-        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (occ_site_id VARCHAR2(120))';
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (piclea_file_path VARCHAR2(2000))';
     EXCEPTION
         WHEN OTHERS THEN
             IF SQLCODE != -1430 THEN RAISE; END IF;
@@ -363,7 +363,7 @@ BEGIN
 
 -- block 21
 BEGIN
-        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (camera_number VARCHAR2(50))';
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (occ_site_id VARCHAR2(120))';
     EXCEPTION
         WHEN OTHERS THEN
             IF SQLCODE != -1430 THEN RAISE; END IF;
@@ -372,7 +372,7 @@ BEGIN
 
 -- block 22
 BEGIN
-        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (processing_status VARCHAR2(120))';
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (camera_number VARCHAR2(50))';
     EXCEPTION
         WHEN OTHERS THEN
             IF SQLCODE != -1430 THEN RAISE; END IF;
@@ -381,7 +381,7 @@ BEGIN
 
 -- block 23
 BEGIN
-        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (color_correct VARCHAR2(50))';
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (processing_status VARCHAR2(120))';
     EXCEPTION
         WHEN OTHERS THEN
             IF SQLCODE != -1430 THEN RAISE; END IF;
@@ -390,7 +390,7 @@ BEGIN
 
 -- block 24
 BEGIN
-        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (exposure_correct VARCHAR2(50))';
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (color_correct VARCHAR2(50))';
     EXCEPTION
         WHEN OTHERS THEN
             IF SQLCODE != -1430 THEN RAISE; END IF;
@@ -399,7 +399,7 @@ BEGIN
 
 -- block 25
 BEGIN
-        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (mosaic_issues VARCHAR2(2000))';
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (exposure_correct VARCHAR2(50))';
     EXCEPTION
         WHEN OTHERS THEN
             IF SQLCODE != -1430 THEN RAISE; END IF;
@@ -407,6 +407,15 @@ BEGIN
 /
 
 -- block 26
+BEGIN
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (mosaic_issues VARCHAR2(2000))';
+    EXCEPTION
+        WHEN OTHERS THEN
+            IF SQLCODE != -1430 THEN RAISE; END IF;
+    END;
+/
+
+-- block 27
 BEGIN
         EXECUTE IMMEDIATE q'[
             CREATE TABLE cat_users (
@@ -431,7 +440,7 @@ BEGIN
     END;
 /
 
--- block 27
+-- block 28
 BEGIN
         EXECUTE IMMEDIATE q'[
             CREATE TABLE cat_sessions (
@@ -454,7 +463,7 @@ BEGIN
     END;
 /
 
--- block 28
+-- block 29
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_sessions_expires ON cat_sessions(expires_at)]';
     EXCEPTION
@@ -463,7 +472,7 @@ BEGIN
     END;
 /
 
--- block 29
+-- block 30
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_projects ADD (owner_user_id NUMBER)';
     EXCEPTION
@@ -472,7 +481,7 @@ BEGIN
     END;
 /
 
--- block 30
+-- block 31
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_annotations ADD (created_by_user_id NUMBER)';
     EXCEPTION
@@ -481,7 +490,7 @@ BEGIN
     END;
 /
 
--- block 31
+-- block 32
 BEGIN
         EXECUTE IMMEDIATE q'[
             ALTER TABLE cat_projects ADD CONSTRAINT fk_cat_projects_owner
@@ -493,7 +502,7 @@ BEGIN
     END;
 /
 
--- block 32
+-- block 33
 BEGIN
         EXECUTE IMMEDIATE q'[
             ALTER TABLE cat_annotations ADD CONSTRAINT fk_cat_annotations_owner
@@ -505,7 +514,7 @@ BEGIN
     END;
 /
 
--- block 33
+-- block 34
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_projects_owner ON cat_projects(owner_user_id)]';
     EXCEPTION
@@ -514,7 +523,7 @@ BEGIN
     END;
 /
 
--- block 34
+-- block 35
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_annotations_owner ON cat_annotations(created_by_user_id)]';
     EXCEPTION
@@ -523,7 +532,7 @@ BEGIN
     END;
 /
 
--- block 35
+-- block 36
 BEGIN
         EXECUTE IMMEDIATE q'[
             CREATE TABLE cat_schema_migrations (
@@ -538,49 +547,49 @@ BEGIN
     END;
 /
 
--- block 36
+-- block 37
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0001' AS mid, 'Baseline tables: projects, assets, annotations, sessions, overlay layers/features' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 37
+-- block 38
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0002' AS mid, 'Site reference tables: cat_sites, cat_site_visits, indexes' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 38
+-- block 39
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0003' AS mid, 'Column migrations: version+deleted_at on annotations, last_heartbeat on sessions' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 39
+-- block 40
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0004' AS mid, 'Coral species reference table (cat_coral_species)' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 40
+-- block 41
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0005' AS mid, 'Schema migrations tracking table (cat_schema_migrations)' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 41
+-- block 42
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0006' AS mid, 'User auth: cat_users, cat_sessions, ownership FKs on projects/annotations' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 42
+-- block 43
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_projects DROP CONSTRAINT uq_cat_projects_name';
     EXCEPTION
@@ -589,7 +598,7 @@ BEGIN
     END;
 /
 
--- block 43
+-- block 44
 BEGIN
         EXECUTE IMMEDIATE q'[
             ALTER TABLE cat_projects ADD CONSTRAINT uq_cat_projects_name_owner
@@ -601,14 +610,14 @@ BEGIN
     END;
 /
 
--- block 44
+-- block 45
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0007' AS mid, 'Scope project_name uniqueness to (project_name, owner_user_id) instead of globally' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 45
+-- block 46
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_projects ADD (last_mod_by_user_id NUMBER)';
     EXCEPTION
@@ -617,7 +626,7 @@ BEGIN
     END;
 /
 
--- block 46
+-- block 47
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_annotations ADD (last_mod_by_user_id NUMBER)';
     EXCEPTION
@@ -626,7 +635,7 @@ BEGIN
     END;
 /
 
--- block 47
+-- block 48
 BEGIN
         EXECUTE IMMEDIATE q'[
             ALTER TABLE cat_projects ADD CONSTRAINT fk_cat_projects_last_mod_by
@@ -638,7 +647,7 @@ BEGIN
     END;
 /
 
--- block 48
+-- block 49
 BEGIN
         EXECUTE IMMEDIATE q'[
             ALTER TABLE cat_annotations ADD CONSTRAINT fk_cat_annotations_last_mod_by
@@ -650,14 +659,14 @@ BEGIN
     END;
 /
 
--- block 49
+-- block 50
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0008' AS mid, 'Audit trail: last_mod_by_user_id on projects/annotations' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 50
+-- block 51
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_users ADD (first_name VARCHAR2(120))';
     EXCEPTION
@@ -666,7 +675,7 @@ BEGIN
     END;
 /
 
--- block 51
+-- block 52
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_users ADD (last_name VARCHAR2(120))';
     EXCEPTION
@@ -675,7 +684,7 @@ BEGIN
     END;
 /
 
--- block 52
+-- block 53
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_users ADD (initials VARCHAR2(10))';
     EXCEPTION
@@ -684,14 +693,14 @@ BEGIN
     END;
 /
 
--- block 53
+-- block 54
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0009' AS mid, 'User profile: first_name, last_name, initials on cat_users' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 54
+-- block 55
 BEGIN
         EXECUTE IMMEDIATE q'[
             CREATE TABLE cat_coral_species (
@@ -725,7 +734,7 @@ BEGIN
     END;
 /
 
--- block 55
+-- block 56
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_coral_species_genus ON cat_coral_species(genus)]';
     EXCEPTION
@@ -734,7 +743,7 @@ BEGIN
     END;
 /
 
--- block 56
+-- block 57
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_overlay_layers ADD (layer_type VARCHAR2(30))';
     EXCEPTION
@@ -743,14 +752,14 @@ BEGIN
     END;
 /
 
--- block 57
+-- block 58
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0010' AS mid, 'Overlay layers: layer_type column for transect/segment tagging' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 58
+-- block 59
 BEGIN
         EXECUTE IMMEDIATE q'[
             CREATE TABLE cat_project_collaborators (
@@ -778,7 +787,7 @@ BEGIN
     END;
 /
 
--- block 59
+-- block 60
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_collab_project ON cat_project_collaborators(project_id)]';
     EXCEPTION
@@ -787,7 +796,7 @@ BEGIN
     END;
 /
 
--- block 60
+-- block 61
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_collab_user ON cat_project_collaborators(user_id)]';
     EXCEPTION
@@ -796,7 +805,7 @@ BEGIN
     END;
 /
 
--- block 61
+-- block 62
 BEGIN
         EXECUTE IMMEDIATE q'[
             CREATE TABLE cat_project_activity_log (
@@ -822,7 +831,7 @@ BEGIN
     END;
 /
 
--- block 62
+-- block 63
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_activity_project ON cat_project_activity_log(project_id, created_at)]';
     EXCEPTION
@@ -831,14 +840,14 @@ BEGIN
     END;
 /
 
--- block 63
+-- block 64
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0011' AS mid, 'Per-project collaborator roles (cat_project_collaborators) + activity log (cat_project_activity_log)' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 64
+-- block 65
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_overlay_features ADD (is_locked NUMBER(1) DEFAULT 1 NOT NULL)';
     EXCEPTION
@@ -847,7 +856,7 @@ BEGIN
     END;
 /
 
--- block 65
+-- block 66
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_overlay_features ADD (locked_by_user_id NUMBER)';
     EXCEPTION
@@ -856,7 +865,7 @@ BEGIN
     END;
 /
 
--- block 66
+-- block 67
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_overlay_features ADD (locked_at TIMESTAMP)';
     EXCEPTION
@@ -865,7 +874,7 @@ BEGIN
     END;
 /
 
--- block 67
+-- block 68
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_overlay_layers ADD (is_locked NUMBER(1) DEFAULT 1 NOT NULL)';
     EXCEPTION
@@ -874,14 +883,14 @@ BEGIN
     END;
 /
 
--- block 68
+-- block 69
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0012' AS mid, 'Overlay lock gate: is_locked (+locked_by_user_id/locked_at) on cat_overlay_features, is_locked on cat_overlay_layers (both default locked)' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 69
+-- block 70
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_users DROP CONSTRAINT ck_cat_users_role';
     EXCEPTION
@@ -890,7 +899,7 @@ BEGIN
     END;
 /
 
--- block 70
+-- block 71
 BEGIN
         EXECUTE IMMEDIATE q'[ALTER TABLE cat_users ADD CONSTRAINT ck_cat_users_role CHECK (role IN ('admin', 'team_lead', 'annotator'))]';
     EXCEPTION
@@ -899,14 +908,14 @@ BEGIN
     END;
 /
 
--- block 71
+-- block 72
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0013' AS mid, 'Add team_lead global role (widen ck_cat_users_role); open read-access baseline for all authenticated users' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 72
+-- block 73
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_sites ADD (dem_uri VARCHAR2(4000))';
     EXCEPTION
@@ -915,14 +924,14 @@ BEGIN
     END;
 /
 
--- block 73
+-- block 74
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0014' AS mid, 'Persist DEM COG URIs independently on cat_sites' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 74
+-- block 75
 BEGIN
         EXECUTE IMMEDIATE q'[
             CREATE TABLE cat_annotation_field_options (
@@ -942,7 +951,7 @@ BEGIN
     END;
 /
 
--- block 75
+-- block 76
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_field_options_field ON cat_annotation_field_options(field_name)]';
     EXCEPTION
@@ -951,7 +960,7 @@ BEGIN
     END;
 /
 
--- block 76
+-- block 77
 MERGE INTO cat_annotation_field_options dst
     USING (
         SELECT 'transect' AS field_name, 'A' AS option_value, 'A' AS option_label, 1 AS display_order FROM DUAL UNION ALL
@@ -962,7 +971,7 @@ MERGE INTO cat_annotation_field_options dst
         VALUES (src.field_name, src.option_value, src.option_label, src.display_order)
 /
 
--- block 77
+-- block 78
 MERGE INTO cat_annotation_field_options dst
     USING (
         SELECT 'segment' AS field_name, '0' AS option_value, '0' AS option_label, 1 AS display_order FROM DUAL UNION ALL
@@ -975,7 +984,7 @@ MERGE INTO cat_annotation_field_options dst
         VALUES (src.field_name, src.option_value, src.option_label, src.display_order)
 /
 
--- block 78
+-- block 79
 MERGE INTO cat_annotation_field_options dst
     USING (
         SELECT 'morph_code' AS field_name, 'BR' AS option_value, 'BR - Branching' AS option_label, 1 AS display_order FROM DUAL UNION ALL
@@ -996,7 +1005,7 @@ MERGE INTO cat_annotation_field_options dst
         VALUES (src.field_name, src.option_value, src.option_label, src.display_order)
 /
 
--- block 79
+-- block 80
 MERGE INTO cat_annotation_field_options dst
     USING (
         SELECT 'no_colony' AS field_name, '0' AS option_value, 'No' AS option_label, 1 AS display_order FROM DUAL UNION ALL
@@ -1013,7 +1022,7 @@ MERGE INTO cat_annotation_field_options dst
         VALUES (src.field_name, src.option_value, src.option_label, src.display_order)
 /
 
--- block 80
+-- block 81
 MERGE INTO cat_annotation_field_options dst
     USING (
         SELECT 'juv_substrate' AS field_name, 'CCAH' AS option_value, 'CCAH' AS option_label, 1 AS display_order FROM DUAL UNION ALL
@@ -1033,14 +1042,14 @@ MERGE INTO cat_annotation_field_options dst
         VALUES (src.field_name, src.option_value, src.option_label, src.display_order)
 /
 
--- block 81
+-- block 82
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0015' AS mid, 'Team-lead annotation-form config: cat_annotation_field_options table, seeded from the previously-hardcoded option lists' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 82
+-- block 83
 BEGIN
         EXECUTE IMMEDIATE q'[
             CREATE TABLE cat_annotation_field_defaults (
@@ -1056,14 +1065,14 @@ BEGIN
     END;
 /
 
--- block 83
+-- block 84
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0016' AS mid, 'Team-lead annotation-form config: cat_annotation_field_defaults table (deployment-wide default values)' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 84
+-- block 85
 BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_annotations ADD (client_uuid VARCHAR2(64))';
     EXCEPTION
@@ -1072,7 +1081,7 @@ BEGIN
     END;
 /
 
--- block 85
+-- block 86
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE UNIQUE INDEX ux_cat_annotations_client_uuid ON cat_annotations(client_uuid)]';
     EXCEPTION
@@ -1081,7 +1090,7 @@ BEGIN
     END;
 /
 
--- block 86
+-- block 87
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_annotations_proj_del ON cat_annotations(project_id, deleted_at)]';
     EXCEPTION
@@ -1090,14 +1099,14 @@ BEGIN
     END;
 /
 
--- block 87
+-- block 88
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0017' AS mid, 'Retry-safe creates: cat_annotations.client_uuid (unique) + (project_id, deleted_at) index' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 88
+-- block 89
 BEGIN
         EXECUTE IMMEDIATE q'[
             CREATE TABLE cat_annotation_history (
@@ -1123,7 +1132,7 @@ BEGIN
     END;
 /
 
--- block 89
+-- block 90
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_ann_hist_annotation ON cat_annotation_history(annotation_id, changed_at)]';
     EXCEPTION
@@ -1132,7 +1141,7 @@ BEGIN
     END;
 /
 
--- block 90
+-- block 91
 BEGIN
         EXECUTE IMMEDIATE q'[CREATE INDEX idx_cat_ann_hist_project ON cat_annotation_history(project_id, changed_at)]';
     EXCEPTION
@@ -1141,7 +1150,7 @@ BEGIN
     END;
 /
 
--- block 91
+-- block 92
 BEGIN
         EXECUTE IMMEDIATE REPLACE(q'[
             CREATE OR REPLACE TRIGGER trg_cat_annotations_history
@@ -1178,14 +1187,14 @@ BEGIN
     END;
 /
 
--- block 92
+-- block 93
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0018' AS mid, 'Annotation history: cat_annotation_history + BEFORE UPDATE/DELETE trigger (no FKs)' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /
 
--- block 93
+-- block 94
 MERGE INTO cat_annotation_field_options dst
     USING (
         SELECT 'sev' AS field_name, '1' AS option_value, '1' AS option_label, 1 AS display_order FROM DUAL UNION ALL
@@ -1199,9 +1208,32 @@ MERGE INTO cat_annotation_field_options dst
         VALUES (src.field_name, src.option_value, src.option_label, src.display_order)
 /
 
--- block 94
+-- block 95
 MERGE INTO cat_schema_migrations dst
     USING (SELECT '0019' AS mid, 'Field option lists for cause/condition/severity groups; severity seeded 1-5' AS descr FROM DUAL) src
+    ON (dst.migration_id = src.mid)
+    WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
+/
+
+-- block 96
+BEGIN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE cat_app_settings (
+                setting_key VARCHAR2(100) NOT NULL PRIMARY KEY,
+                setting_value VARCHAR2(4000),
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_by_user_id NUMBER
+            )
+        ]';
+    EXCEPTION
+        WHEN OTHERS THEN
+            IF SQLCODE != -955 THEN RAISE; END IF;
+    END;
+/
+
+-- block 97
+MERGE INTO cat_schema_migrations dst
+    USING (SELECT '0020' AS mid, 'Deployment-wide admin switches: cat_app_settings (cat buddy, cat cafe)' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
 /

@@ -1,14 +1,14 @@
 #!/bin/bash
 # =============================================================================
 # CAT: Coral Annotation Tool - Installation Script for Google Cloud Workstations
-# Version: 5.0.0 (2026-04-10)
+# Version: 19.0.0 (2026-12-05) — branch cat_db_v19
 # =============================================================================
 # Installs and configures CAT with Docker and Oracle database
 # Handles auto-start on reboot and management commands
 # Auto-bootstrap: Creates CAT schema and ingests reference data on startup
 # =============================================================================
-SCRIPT_VERSION="18.0.0"
-CAT_BRANCH="cat_db_v18"
+SCRIPT_VERSION="19.0.0"
+CAT_BRANCH="cat_db_v19"
 CAT_INSTALL_VARIANT="${CAT_INSTALL_VARIANT:-base}"
 
 case "$CAT_INSTALL_VARIANT" in

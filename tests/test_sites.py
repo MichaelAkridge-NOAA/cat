@@ -388,3 +388,15 @@ def test_site_list_loader_is_the_same_unique_2026_collection():
 
     assert len(sites) == 419
     assert sum(len(site["visits"]) for site in sites.values()) == 442
+
+def test_visit_csv_reads_sitevisitid_in_any_case(tmp_path, monkeypatch):
+    """SITEVISITID (one word, any case) feeds the export's SITEVISITID."""
+    import cat.db.sites as sites
+
+    for header, expected in (("SITEVISITID", "SV-1"), ("sitevisitid", "SV-1"), ("SiteVisitID", "SV-1"), (None, None)):
+        cols = "Mission ID,Site" + (f",{header}" if header else "")
+        vals = "SE2602,ROS-5365" + (",SV-1" if header else "")
+        csv_file = tmp_path / "visits.csv"
+        csv_file.write_text("group labels\n" + cols + "\n" + vals + "\n", encoding="utf-8")
+        monkeypatch.setattr(sites, "_SITE_VISIT_CSV", csv_file)
+        assert sites.load_visit_info_csv()["ROS-5365"][0]["sitevisitid"] == expected

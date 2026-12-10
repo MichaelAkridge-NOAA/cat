@@ -22,7 +22,12 @@
     .status-msg.error { color: var(--cat-error); }
     .status-msg.ok { color: var(--cat-success, green); }
     .inactive-row { opacity: 0.55; }
+    .hint { color: var(--cat-ink-soft, #6c757d); font-size: 13px; margin: 0 0 var(--cat-space-3); }
+    .switch-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--cat-border); cursor: pointer; }
+    .switch-row input { margin-top: 3px; width: 16px; height: 16px; }
+    .switch-row .hint { font-size: 12px; margin: 0; }
   </style>
+  <script src="js/cat-date-utils.js?v=v19"></script>
 </head>
 <body>
   <div class="container">
@@ -47,6 +52,22 @@
       </table>
       </div>
       <div class="status-msg" id="statusMsg"></div>
+    </div>
+
+    <div class="cat-card" id="catBuddyAdmin" style="margin-top: var(--cat-space-4);">
+      <h2 style="font-size:18px;margin:0 0 4px;">🐱 Cat buddy</h2>
+      <p class="hint">Applies to everyone in this deployment. The two switches are independent.</p>
+      <label class="switch-row">
+        <input type="checkbox" id="setCatBuddy">
+        <span><b>Cat buddy on the annotation page</b><br>
+          <span class="hint">The pixel-art break-reminder cat. When off, nobody sees it and the View-menu cat controls are hidden; each person's own on/off choice is kept for when it's turned back on.</span></span>
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" id="setCatCafe">
+        <span><b>Cat café</b> (<a href="/cafe" target="_blank" rel="noopener">open</a>)<br>
+          <span class="hint">A shared page where everyone's adopted cats hang out: cat name, level, breed and owner's display name. No annotation counts or other stats are shown.</span></span>
+      </label>
+      <div class="status-msg" id="catSettingsMsg"></div>
     </div>
   </div>
 
@@ -170,8 +191,41 @@
       });
     }
 
+    // Deployment-wide cat switches (cat_app_settings).
+    var catMsg = document.getElementById('catSettingsMsg');
+    var catBoxes = { cat_buddy_enabled: document.getElementById('setCatBuddy'), cat_cafe_enabled: document.getElementById('setCatCafe') };
+    function showCatSettings(s) {
+      Object.keys(catBoxes).forEach(function (k) { catBoxes[k].checked = !!s[k]; });
+    }
+    function loadCatSettings() {
+      fetch('/api/auth/app-settings', { credentials: 'same-origin' })
+        .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+        .then(function (data) { showCatSettings(data.settings || {}); })
+        .catch(function () { catMsg.textContent = 'Failed to load cat settings'; catMsg.className = 'status-msg error'; });
+    }
+    Object.keys(catBoxes).forEach(function (key) {
+      catBoxes[key].addEventListener('change', function () {
+        var payload = {}; payload[key] = catBoxes[key].checked;
+        fetch('/api/auth/admin/app-settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify(payload)
+        }).then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+          .then(function (data) {
+            showCatSettings(data.settings || {});
+            catMsg.textContent = 'Saved. People see the change the next time they open a page.';
+            catMsg.className = 'status-msg ok';
+          })
+          .catch(function () {
+            catBoxes[key].checked = !catBoxes[key].checked;
+            catMsg.textContent = 'Could not save'; catMsg.className = 'status-msg error';
+          });
+      });
+    });
+
     CatAuth.requireAdmin().then(function (user) {
-      if (user) loadUsers();
+      if (user) { loadUsers(); loadCatSettings(); }
     });
   </script>
 </body>

@@ -14,11 +14,13 @@
   <!-- Layers sidebar (v12) — must load after annotation-panels.css, whose
        floating .layer-control geometry it overrides in docked mode. -->
   <link rel="stylesheet" href="css/annotation-sidebar.css" />
+  <link rel="stylesheet" href="css/annotation-layer-edit.css?v=v19" />
   <!-- Popout mode detection — must run before any runtime scripts -->
-  <script src="js/annotation-popout-boot.js?v=v18"></script>
+  <script src="js/annotation-popout-boot.js?v=v19"></script>
   <script src="/vendor/leaflet/leaflet.js"></script>
-  <script src="js/cat-tile-queue.js?v=v18"></script>
+  <script src="js/cat-tile-queue.js?v=v19"></script>
   <script src="/vendor/leaflet-draw/leaflet.draw.js"></script>
+  <script src="js/cat-date-utils.js?v=v19"></script>
 </head>
 <body>
   <nav class="navbar">
@@ -51,6 +53,7 @@
             <button class="dd-item" onclick="if(typeof v2OpenLayerManagement==='function') v2OpenLayerManagement(); closeNavDropdowns();"><svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#map"/></svg> Manage Overlay Layers</button>
             <button class="dd-item" onclick="if(typeof v2UploadShapefile==='function') v2UploadShapefile(); closeNavDropdowns();">📤 Upload Shapefile Overlay</button>
             <button class="dd-item" onclick="if(typeof startTransectDrawMode==='function') startTransectDrawMode(); closeNavDropdowns();">📏 Create Segments &amp; Transects</button>
+            <button class="dd-item" onclick="if(typeof catToggleLayerEditMode==='function') catToggleLayerEditMode(); closeNavDropdowns();">✏️ Edit Segments &amp; Transects</button>
             <div class="dd-divider"></div>
             <button class="dd-item" onclick="if(typeof catOpenHistoryPanel==='function') catOpenHistoryPanel(); closeNavDropdowns();">🕘 Recently Deleted &amp; History</button>
             <button id="ddClearAll" class="dd-item danger" onclick="if(typeof clearAllAnnotations==='function') clearAllAnnotations(); closeNavDropdowns();">🗑️ Clear All Annotations</button>
@@ -68,7 +71,7 @@
             <button class="dd-item" onclick="openAnnotationPopout(); closeNavDropdowns();"><svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#external-link"/></svg> Pop Out Panel</button>
             <div class="dd-divider"></div>
             <button class="dd-item" onclick="document.getElementById('toggleLabels').click(); closeNavDropdowns();">🏷️ Toggle Labels</button>
-            <button class="dd-item" onclick="if(typeof refreshAnnotations==='function') refreshAnnotations(); closeNavDropdowns();">🔄 Refresh Annotations</button>
+            <button class="dd-item" onclick="closeNavDropdowns(); if(typeof catRefreshAll==='function') catRefreshAll();">🔄 Refresh map &amp; table <span style="margin-left:auto;opacity:.6;font-size:11px;">Alt+R</span></button>
             <button class="dd-item" onclick="if(typeof openBookmarksModal==='function') openBookmarksModal(); closeNavDropdowns();"><svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#bookmark"/></svg> Bookmarks</button>
             <div class="dd-divider"></div>
             <div class="dd-label">Symbology</div>
@@ -81,9 +84,11 @@
               </select>
             </div>
             <div class="dd-divider"></div>
-            <div class="dd-label">🐱 Cat buddy</div>
-            <button class="dd-item" onclick="if(typeof catBuddyToggle==='function'){ const on = catBuddyToggle(); document.getElementById('catBuddyToggleLabel').textContent = on ? 'on' : 'off'; } closeNavDropdowns();">Break reminder cat: <span id="catBuddyToggleLabel" style="margin-left:4px;font-weight:600;">on</span></button>
-            <div class="dd-item dd-item-static">
+            <div class="dd-label cat-buddy-menu">🐱 Cat buddy</div>
+            <button class="dd-item cat-buddy-menu" onclick="if(typeof catBuddyToggle==='function'){ const on = catBuddyToggle(); document.getElementById('catBuddyToggleLabel').textContent = on ? 'on' : 'off'; } closeNavDropdowns();">Break reminder cat: <span id="catBuddyToggleLabel" style="margin-left:4px;font-weight:600;">on</span></button>
+            <button class="dd-item cat-buddy-menu" onclick="if(typeof catBuddyOpenCard==='function') catBuddyOpenCard(); closeNavDropdowns(); event.stopPropagation();">🐾 Open cat card</button>
+            <a class="dd-item cat-cafe-menu" href="/cafe" target="_blank" rel="noopener" style="display:none;">☕ Cat café</a>
+            <div class="dd-item dd-item-static cat-buddy-menu">
               Wakes after
               <select id="catBuddyMinutes" onchange="if(typeof catBuddySetMinutes==='function') catBuddySetMinutes(this.value)" style="margin-left:6px;">
                 <option value="10">10 min</option>
@@ -98,7 +103,7 @@
                 <option value="custom">Custom…</option>
               </select>
             </div>
-            <div class="dd-item dd-item-static" id="catBuddyCustomRow" style="display:none;" onclick="event.stopPropagation()">
+            <div class="dd-item dd-item-static cat-buddy-menu-extra" id="catBuddyCustomRow" style="display:none;" onclick="event.stopPropagation()">
               Every
               <input type="number" id="catBuddyCustomMinutes" min="1" max="480" step="1" style="width:64px;margin:0 6px;"
                 onchange="if(typeof catBuddySetMinutes==='function') catBuddySetMinutes(this.value)">
@@ -158,6 +163,7 @@
       <span id="autoSaveBadge" class="autosave-badge" style="display:none;" title="Auto-save status">✅ Saved</span>
       <button id="undoBtn" class="icon-btn" onclick="undoLastAction()" disabled title="Undo (Ctrl+Z)" onmouseover="if(!this.disabled)this.style.opacity='1'" onmouseout="if(!this.disabled)this.style.opacity='0.85'"><svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#rotate-ccw"/></svg></button>
       <button id="redoBtn" class="icon-btn" onclick="redoLastAction()" disabled title="Redo (Ctrl+Y)" onmouseover="if(!this.disabled)this.style.opacity='1'" onmouseout="if(!this.disabled)this.style.opacity='0.85'"><svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#rotate-cw"/></svg></button>
+      <button id="refreshAllBtn" class="icon-btn" onclick="if(typeof catRefreshAll==='function') catRefreshAll();" title="Refresh map &amp; table — reload annotations, segments and imagery without reloading the page (Alt+R)" aria-label="Refresh map and table"><svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#refresh-cw"/></svg></button>
       <button id="saveProjectBtn" class="btn btn-success btn-compact" style="display:none;"><svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#save"/></svg> Save</button>
     </div>
   </nav>
@@ -347,7 +353,7 @@
         </div>
         <div class="form-section-header-right">
           <button class="popout-btn" id="popoutBtn" onclick="openAnnotationPopout()" title="Open annotation panel in a separate window"><svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#external-link"/></svg> Pop Out</button>
-          <span class="section-collapse-icon" id="formSectionIcon">▼</span>
+          <span class="section-collapse-icon" id="formSectionIcon" title="Collapse / expand form">▼</span>
         </div>
       </div>
 
@@ -651,6 +657,8 @@
         <button class="btn btn-danger btn-form-action" id="discardAnnotationBtn" onclick="discardCurrentAnnotation()" style="display: none;"><svg class="cat-icon"><use href="/vendor/feather/feather-sprite.svg#x"/></svg> Discard</button>
       </div>
     </div>
+      </div><!-- /#formSectionContent -->
+    </div><!-- /.form-section-wrap — the table below used to be nested inside the form's collapsible section, so collapsing the form hid the table too -->
 
     <div id="statusMessage" class="status"></div>
 
@@ -661,7 +669,7 @@
           <h3 class="annotations-list-title">📋 Annotations (<span id="annotationCount">0</span>)</h3>
         </div>
         <div class="annotations-list-header-right" onclick="event.stopPropagation()">
-          <span class="section-collapse-icon" id="annotationsListSectionIcon">▼</span>
+          <span class="section-collapse-icon" id="annotationsListSectionIcon" title="Collapse / expand table" onclick="toggleAnnotationSection('annotationsListSection')">▼</span>
         </div>
       </div>
 
@@ -703,6 +711,8 @@
             <th>Seg Length</th>
             <th>Seg Width</th>
             <th>Line Length (m)</th>
+            <th title="Active timer time spent drawing and filling in the annotation">Draw Time</th>
+            <th title="Active timer time spent editing the annotation after it was created">Edit Time</th>
             <th>RD Cause 1</th>
             <th>RD 1 %</th>
             <th>RD Cause 2</th>
@@ -733,9 +743,7 @@
     </div>
         </div>
       </div>
-    </div>
-  </div>
-  
+
   <!-- Loading Overlay -->
   <div class="loading-overlay" id="loadingOverlay">
     <div class="loading-spinner">
@@ -795,39 +803,40 @@
     </div>
   </div>
 
-  <script src="js/cat-ui-utils.js?v=v18"></script>
-  <script src="js/cat-auth.js?v=v18"></script>
-  <script src="js/annotation-runtime-navbar.js?v=v18"></script>
-  <script src="js/annotation-undo.js?v=v18"></script>
-  <script src="js/annotation-runtime-core.js?v=v18"></script>
-  <script src="js/annotation-runtime-autosave.js?v=v18"></script>
-  <script src="js/annotation-runtime-user.js?v=v18"></script>
-  <script src="js/annotation-readonly.js?v=v18"></script>
-  <script src="js/annotation-runtime-field-options.js?v=v18"></script>
-  <script src="js/annotation-runtime-project-layers.js?v=v18"></script>
-  <script src="js/annotation-runtime-annotations.js?v=v18"></script>
-  <script src="js/annotation-runtime-shell-init.js?v=v18"></script>
-  <script src="js/annotation-runtime-layer-controls.js?v=v18"></script>
-  <script src="js/annotation-runtime-panel-ui.js?v=v18"></script>
-  <script src="js/annotation-runtime-layers-sidebar.js?v=v18"></script>
-  <script src="js/annotation-runtime-symbology.js?v=v18"></script>
-  <script src="js/annotation-runtime-measure.js?v=v18"></script>
-  <script src="js/annotation-runtime-snapping.js?v=v18"></script>
-  <script src="js/annotation-runtime-raster-tools.js?v=v18"></script>
-  <script src="js/annotation-runtime-inputs-init.js?v=v18"></script>
-  <script src="js/annotation-runtime-operations.js?v=v18"></script>
-  <script src="js/annotation-runtime-sam3.js?v=v18"></script>
-  <script src="js/annotation-overlay-layers.js?v=v18"></script>
+  <script src="js/cat-ui-utils.js?v=v19"></script>
+  <script src="js/cat-auth.js?v=v19"></script>
+  <script src="js/annotation-runtime-navbar.js?v=v19"></script>
+  <script src="js/annotation-undo.js?v=v19"></script>
+  <script src="js/annotation-runtime-core.js?v=v19"></script>
+  <script src="js/annotation-runtime-autosave.js?v=v19"></script>
+  <script src="js/annotation-runtime-user.js?v=v19"></script>
+  <script src="js/annotation-readonly.js?v=v19"></script>
+  <script src="js/annotation-runtime-field-options.js?v=v19"></script>
+  <script src="js/annotation-runtime-project-layers.js?v=v19"></script>
+  <script src="js/annotation-runtime-annotations.js?v=v19"></script>
+  <script src="js/annotation-runtime-shell-init.js?v=v19"></script>
+  <script src="js/annotation-runtime-layer-controls.js?v=v19"></script>
+  <script src="js/annotation-runtime-panel-ui.js?v=v19"></script>
+  <script src="js/annotation-runtime-layers-sidebar.js?v=v19"></script>
+  <script src="js/annotation-runtime-symbology.js?v=v19"></script>
+  <script src="js/annotation-runtime-measure.js?v=v19"></script>
+  <script src="js/annotation-runtime-snapping.js?v=v19"></script>
+  <script src="js/annotation-runtime-raster-tools.js?v=v19"></script>
+  <script src="js/annotation-runtime-inputs-init.js?v=v19"></script>
+  <script src="js/annotation-runtime-operations.js?v=v19"></script>
+  <script src="js/annotation-runtime-sam3.js?v=v19"></script>
+  <script src="js/annotation-overlay-layers.js?v=v19"></script>
+  <script src="js/annotation-layer-edit-mode.js?v=v19"></script>
   <!-- Enhancement modules (merged from v2) -->
-  <script src="js/v2-bulk.js?v=v18"></script>
-  <script src="js/v2-table.js?v=v18"></script>
-  <script src="js/v2-lasso.js?v=v18"></script>
-  <script src="js/v2-defaults.js?v=v18"></script>
+  <script src="js/v2-bulk.js?v=v19"></script>
+  <script src="js/v2-table.js?v=v19"></script>
+  <script src="js/v2-lasso.js?v=v19"></script>
+  <script src="js/v2-defaults.js?v=v19"></script>
 
   <!-- ============================================================ -->
   <!--  Pop-out Window Support (BroadcastChannel sync)              -->
   <!-- ============================================================ -->
-  <script src="js/annotation-runtime-popout.js?v=v18"></script>
+  <script src="js/annotation-runtime-popout.js?v=v19"></script>
 
   <!-- ============================================================ -->
   <!--  Species Filter Settings Modal                                -->
@@ -871,7 +880,7 @@
     </div>
   </div>
 
-  <script src="js/annotation-runtime-settings-species.js?v=v18"></script>
+  <script src="js/annotation-runtime-settings-species.js?v=v19"></script>
 
   <!-- ============================================================ -->
   <!--  Timer Settings Modal                                         -->
@@ -1034,7 +1043,7 @@
     </div>
   </div>
 
-  <script src="js/annotation-runtime-settings-app.js?v=v18"></script>
+  <script src="js/annotation-runtime-settings-app.js?v=v19"></script>
 
   <!-- ============================================================ -->
   <!--  Map & Display Settings Modal                                 -->
@@ -1109,7 +1118,7 @@
     </div>
   </div>
 
-  <script src="js/annotation-runtime-settings-map.js?v=v18"></script>
+  <script src="js/annotation-runtime-settings-map.js?v=v19"></script>
 
   <!-- ============================================================ -->
   <!--  Bookmarks Modal (save/restore named map views)               -->
@@ -1136,9 +1145,11 @@
     </div>
   </div>
 
-  <script src="js/annotation-runtime-bookmarks.js?v=v18"></script>
-  <script src="js/annotation-runtime-history.js?v=v18"></script>
-  <script src="js/annotation-runtime-cat-buddy.js?v=v18"></script>
+  <script src="js/annotation-runtime-bookmarks.js?v=v19"></script>
+  <script src="js/annotation-runtime-history.js?v=v19"></script>
+  <script src="js/cat-buddy-sprites.js?v=v19"></script>
+  <script src="js/cat-buddy-engine.js?v=v19"></script>
+  <script src="js/annotation-runtime-cat-buddy.js?v=v19"></script>
 
   <script>
     // Open the per-project report for the currently loaded DB project in a new

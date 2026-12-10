@@ -11,7 +11,7 @@
       showTimer: true,
       autoStart: false,
       allowPause: true,
-      idlePause: false,
+      idlePause: true, // v19: on by default (5 min) so time stays honest when someone walks away
       idleDelaySec: 300,
       perAnnotation: true,
     };
@@ -29,6 +29,14 @@
         return raw ? { ...defaults, ...JSON.parse(raw) } : { ...defaults };
       } catch (_) { return { ...defaults }; }
     }
+    // Timer settings saved before v19 all carry idlePause:false — the old
+    // default, not a choice — so the stored value only counts once the user
+    // has saved Settings -> Timer again (which writes idlePauseV: 2).
+    function _loadTimerSettings() {
+      const s = _loadJson(TS_KEY, TIMER_DEFAULTS);
+      if (s.idlePauseV !== 2) s.idlePause = TIMER_DEFAULTS.idlePause;
+      return s;
+    }
     function _saveJson(key, obj) {
       try { localStorage.setItem(key, JSON.stringify(obj)); } catch (_) {}
     }
@@ -40,7 +48,7 @@
     let _idleListenersAttached = false;
 
     window.openTimerSettings = function () {
-      const s = _loadJson(TS_KEY, TIMER_DEFAULTS);
+      const s = _loadTimerSettings();
       document.getElementById('tsShowTimer').checked = s.showTimer;
       document.getElementById('tsAutoStart').checked = s.autoStart;
       document.getElementById('tsAllowPause').checked = s.allowPause;
@@ -63,6 +71,7 @@
         idlePause: document.getElementById('tsIdlePause').checked,
         idleDelaySec: parseInt(document.getElementById('tsIdleDelay').value, 10),
         perAnnotation: document.getElementById('tsPerAnnotation').checked,
+        idlePauseV: 2,
       };
       _saveJson(TS_KEY, s);
       _applyTimerSettings(s);
@@ -141,7 +150,9 @@
     }
 
     // ── Idle watcher ──
-    const IDLE_EVENTS = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'];
+    // wheel/pointerdown/input: scrolling the table or typing in a cell doesn't
+    // bubble a document 'scroll', so table-only work looked idle.
+    const IDLE_EVENTS = ['mousemove', 'mousedown', 'pointerdown', 'keydown', 'input', 'wheel', 'scroll', 'touchstart'];
     function _onActivity() {
       // If timer was auto-paused by idle, resume it
       if (window._idleAutoPaused && typeof timerState !== 'undefined' && timerState.isPaused) {
@@ -149,6 +160,7 @@
         if (typeof startTimer === 'function') startTimer();
         if (typeof showStatus === 'function') showStatus('▶️ Timer resumed (activity detected)', 'info');
       }
+      if (!window._timerSettings || !window._timerSettings.idlePause) return;
       // Reset idle countdown
       if (_idleTimeout) clearTimeout(_idleTimeout);
       const delay = (window._timerSettings?.idleDelaySec || 300) * 1000;
@@ -161,6 +173,10 @@
         if (typeof showStatus === 'function') showStatus('⏸️ Timer auto-paused (idle)', 'warning');
       }
     }
+    // Activity that doesn't come from this document's own events: edits
+    // (catNoteWorkActivity) and the pop-out window's 'user-activity' pings.
+    window.catIdleActivity = _onActivity;
+
     function _startIdleWatcher(delaySec) {
       if (!_idleListenersAttached) {
         IDLE_EVENTS.forEach(evt => document.addEventListener(evt, _onActivity, { passive: true }));
@@ -272,7 +288,7 @@
     // ================================================================
     function _initSettingsOnLoad() {
       // Timer settings
-      const ts = _loadJson(TS_KEY, TIMER_DEFAULTS);
+      const ts = _loadTimerSettings();
       _applyTimerSettings(ts);
 
       // Once a project loads: either start the timer (if auto-start is on)

@@ -808,6 +808,15 @@ def read_user_preferences():
     return "<h1>Preferences page not found</h1>"
 
 
+@app.get("/cafe", response_class=HTMLResponse)
+@app.get("/cat_cafe.html", response_class=HTMLResponse)
+def read_cat_cafe():
+    cafe_file = BASE_DIR / "web" / "cat_cafe.html"
+    if cafe_file.exists():
+        return cafe_file.read_text(encoding="utf-8")
+    return "<h1>Cat Cafe page not found</h1>"
+
+
 @app.get("/species_config.html", response_class=HTMLResponse)
 def read_species_config():
     species_config_file = BASE_DIR / "web" / "species_config.html"

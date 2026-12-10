@@ -16,6 +16,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from cat.api.auth import require_auth, require_admin
+from cat.api import colony_match, export_columns, qc_rules
 from cat.db import auth as auth_db
 from cat.db.config import is_oracle_backend_enabled
 from cat.db.oracle import execute, execute_returning_id, execute_rowcount, execute_many, fetch_all, fetch_one, test_connection, get_connection
@@ -669,6 +670,12 @@ def projects_qc(
     all_epsgs = [e for pid in ids for e in epsgs_by_project.get(pid, [])]
     rollup = _aggregate_rows(rows, species_lookup, _is_geographic(all_epsgs))
 
+    rule_ctx = _qc_rule_context(species_lookup)
+    attr_issues_by_project: Dict[int, int] = {}
+    for r in rows:
+        if _qc_failed_rules(r, rule_ctx):
+            attr_issues_by_project[r["project_id"]] = attr_issues_by_project.get(r["project_id"], 0) + 1
+
     projects = []
     for p in project_rows:
         pid = p["project_id"]
@@ -699,11 +706,19 @@ def projects_qc(
                 "message": f"{unrecognized_total} annotation(s) with unrecognized species code(s): {codes}",
             })
 
+        attr_issues = attr_issues_by_project.get(pid, 0)
+        if attr_issues:
+            flags.append({
+                "type": "attribute_issues", "count": attr_issues,
+                "message": f"{attr_issues} annotation(s) fail attribute checks",
+            })
+
         projects.append({
             "project_id": pid,
             "project_name": p.get("project_name"),
             "region": p.get("region"),
             "year": p.get("year_num"),
+            "attribute_issues": attr_issues,
             "annotation_count": stats["annotation_count"],
             "missing_species": missing_spcode,
             "missing_condition": missing_con1,
@@ -720,6 +735,108 @@ def projects_qc(
         len(ids), len(rows), (datetime.now() - started).total_seconds() * 1000,
     )
     return {"project_ids": ids, "rollup": rollup, "projects": projects}
+
+
+def _load_morph_codes() -> List[str]:
+    """Enabled morph_code options (team-lead managed), else the seeded list."""
+    try:
+        rows = fetch_all(
+            "SELECT option_value FROM cat_annotation_field_options "
+            "WHERE field_name = 'morph_code' AND is_enabled = 1"
+        )
+        codes = [r.get("option_value") for r in rows if r.get("option_value")]
+        if codes:
+            return codes
+    except Exception:
+        pass
+    return list(qc_rules.DEFAULT_MORPH_CODES)
+
+
+def _qc_rule_context(species_lookup: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    return qc_rules.make_context(species_lookup.keys(), _load_morph_codes())
+
+
+def _qc_failed_rules(row: Dict[str, Any], ctx: Dict[str, Any],
+                     rule_ids: Optional[List[str]] = None) -> List[str]:
+    props = _parse_json_field(row.get("properties_json"), default={})
+    if not isinstance(props, dict):
+        return []
+    if "line_length_m" not in props:
+        feat = _parse_json_field(row.get("feature_geojson"), default=None)
+        fprops = feat.get("properties") if isinstance(feat, dict) else None
+        if isinstance(fprops, dict) and "line_length_m" in fprops:
+            props = {**props, "line_length_m": fprops.get("line_length_m")}
+    return qc_rules.evaluate(props, ctx, rule_ids)
+
+
+_QC_ROW_LIMIT = 5000
+
+
+@router.get("/projects/qc/annotations")
+def projects_qc_annotations(
+    project_ids: Optional[str] = None,
+    region: Optional[str] = None,
+    year: Optional[int] = None,
+    scope: Optional[str] = "all",
+    rules: Optional[str] = None,
+    current_user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """Annotation-level attribute QC (qc_rules.RULES). Every rule is counted;
+    an annotation is listed when it fails one of the active `rules` (default:
+    the rules that are on by default), with every rule id it fails. Same
+    project selection as /projects/qc. Rows are capped at _QC_ROW_LIMIT
+    (counts are always complete)."""
+    _ensure_oracle_mode()
+    ids = _resolve_export_project_ids(project_ids, region, year, current_user, scope)
+    requested = [r for r in export_columns.parse_list(rules) if r in qc_rules.RULES_BY_ID]
+    active = set(requested or qc_rules.DEFAULT_RULE_IDS)
+    counts = {r.id: 0 for r in qc_rules.RULES}
+    out_rows: List[Dict[str, Any]] = []
+    flagged = 0
+
+    if ids:
+        names: Dict[int, str] = {}
+        for in_clause, binds in _chunked_in(ids):
+            for p in fetch_all(
+                f"SELECT project_id, project_name FROM cat_projects WHERE project_id IN ({in_clause})", binds
+            ):
+                names[p["project_id"]] = p.get("project_name")
+        rows, species_lookup, _epsgs = _load_aggregate_inputs(ids)
+        ctx = _qc_rule_context(species_lookup)
+        for r in rows:
+            failed = _qc_failed_rules(r, ctx, qc_rules.ALL)
+            for rid in failed:
+                counts[rid] += 1
+            if not active.intersection(failed):
+                continue
+            flagged += 1
+            if len(out_rows) >= _QC_ROW_LIMIT:
+                continue
+            props = _parse_json_field(r.get("properties_json"), default={}) or {}
+            out_rows.append({
+                "annotation_id": r.get("annotation_id"),
+                "project_id": r.get("project_id"),
+                "project_name": names.get(r.get("project_id")),
+                "colony_id": props.get("colony_id") or r.get("annotation_id"),
+                "analyst": props.get("analyst"),
+                "site": props.get("site"),
+                "transect": props.get("transect"),
+                "segment": props.get("segment"),
+                "spcode": props.get("spcode"),
+                "rule_ids": failed,
+            })
+    out_rows.sort(key=lambda x: (str(x.get("project_name") or ""), str(x.get("transect") or ""),
+                                 _ordinal_key(x.get("segment")), _ordinal_key(x.get("annotation_id"))))
+    return {
+        "project_ids": ids,
+        "rules": [{"id": r.id, "label": r.label, "severity": r.severity, "count": counts[r.id],
+                   "default_on": r.default_on, "active": r.id in active, "group": qc_rules.group_of(r.id)}
+                  for r in qc_rules.RULES],
+        "groups": [{"id": g, "label": label} for g, label in qc_rules.GROUPS],
+        "flagged_count": flagged,
+        "rows": out_rows,
+        "truncated": flagged > len(out_rows),
+    }
 
 
 @router.get("/projects/{project_id}")
@@ -1390,6 +1507,7 @@ def create_annotation(
         return {"success": True, "annotation": _normalize_annotation_row(existing), "duplicate": True}
 
     created_by = payload.created_by or current_user.get("display_name")
+    properties = _refresh_line_length(payload.feature, payload.properties)
 
     sql = """
         INSERT INTO cat_annotations (
@@ -1406,7 +1524,7 @@ def create_annotation(
                 "project_id": project_id,
                 "asset_id": payload.asset_id,
                 "feature_geojson": json.dumps(payload.feature),
-                "properties_json": json.dumps(payload.properties),
+                "properties_json": json.dumps(properties),
                 "created_by": created_by,
                 "created_by_user_id": current_user["user_id"],
                 "client_uuid": payload.client_uuid,
@@ -1519,7 +1637,18 @@ def update_annotation(
         params["feature_geojson"] = json.dumps(payload.feature)
     if payload.properties is not None:
         fields.append("properties_json = :properties_json")
-        params["properties_json"] = json.dumps(payload.properties)
+        params["properties_json"] = json.dumps(_refresh_line_length(payload.feature, payload.properties))
+    elif payload.feature is not None and isinstance(stored, str) and stored not in ("", "{}"):
+        # Geometry-only update: refresh the stored line length too.
+        try:
+            stored_props = json.loads(stored)
+        except (TypeError, ValueError):
+            stored_props = None
+        if isinstance(stored_props, dict):
+            refreshed = _refresh_line_length(payload.feature, stored_props)
+            if refreshed is not stored_props:
+                fields.append("properties_json = :properties_json")
+                params["properties_json"] = json.dumps(refreshed)
     if payload.created_by is not None:
         fields.append("created_by = :created_by")
         params["created_by"] = payload.created_by
@@ -2298,6 +2427,39 @@ def _annotation_length(gtype: str, coords: Any, geographic: bool) -> Optional[fl
     return None
 
 
+def _refresh_line_length(feature: Optional[Dict[str, Any]], properties: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Keep properties["line_length_m"] in step with a line's geometry.
+
+    line_length_m is derived data the browser used to compute only when a
+    line was first drawn, so a reshaped line was saved with its new vertices
+    and its old length. Recomputed here on every create/update that carries
+    geometry. A client value within 0.5% (or 5 cm) is kept as sent: Leaflet's
+    earth radius differs from ours by ~0.1%, and rewriting a correct value
+    would make the client see its own save as a change.
+    Returns the (possibly new) properties dict; never mutates the input.
+    """
+    if not isinstance(feature, dict) or properties is None:
+        return properties
+    geometry = feature.get("geometry") if feature.get("type") == "Feature" else feature
+    if not isinstance(geometry, dict):
+        return properties
+    gtype = geometry.get("type")
+    if gtype not in ("LineString", "MultiLineString"):
+        return properties
+    length = _annotation_length(gtype, geometry.get("coordinates"), geographic=True)
+    if length is None:
+        return properties
+    length = round(length, 3)
+    current = properties.get("line_length_m")
+    try:
+        current_f = float(current) if current not in (None, "") else None
+    except (TypeError, ValueError):
+        current_f = None
+    if current_f is not None and abs(current_f - length) <= max(0.05, length * 0.005):
+        return properties
+    return {**properties, "line_length_m": length}
+
+
 def _polygon_max_diameter_line(geometry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Given a Polygon/MultiPolygon GeoJSON geometry, return a 2-point
     LineString geometry dict spanning its longest chord (the two points on
@@ -2381,16 +2543,9 @@ def _load_species_lookup() -> Dict[str, Dict[str, Any]]:
 
 # Values annotators type for "not recorded" -- counted as missing, not as a
 # species/condition called "-".
-_PLACEHOLDER_CODES = {"", "-", "--", "UNKNOWN", "NONE", "N/A", "NA", "NULL"}
-
-
-def _norm_code(value: Any) -> Optional[str]:
-    """Trimmed, upper-case code, or None when blank/placeholder, so "pmea",
-    " PMEA" and "PMEA" are one species and "-" is missing."""
-    if value is None:
-        return None
-    text = str(value).strip().upper()
-    return None if text in _PLACEHOLDER_CODES else text
+# Shared with the attribute QC rules (cat/api/qc_rules.py).
+_PLACEHOLDER_CODES = qc_rules.PLACEHOLDER_CODES
+_norm_code = qc_rules.norm_code
 
 
 def _is_yes(value: Any) -> bool:
@@ -2443,7 +2598,7 @@ def _load_aggregate_inputs(project_ids: List[int]):
     epsgs_by_project: Dict[int, List[Optional[int]]] = {}
     for in_clause, binds in _chunked_in(project_ids):
         rows.extend(fetch_all(
-            "SELECT project_id, created_by, feature_geojson, properties_json FROM cat_annotations "
+            "SELECT annotation_id, project_id, created_by, feature_geojson, properties_json FROM cat_annotations "
             f"WHERE project_id IN ({in_clause}) AND deleted_at IS NULL",
             binds,
         ))
@@ -2786,11 +2941,12 @@ def _fetch_export_annotations(ids: List[int]) -> Tuple[Dict[int, Dict[str, Any]]
     in_clause = ", ".join(f":{k}" for k in id_binds)
 
     projects = fetch_all(
-        f"SELECT project_id, project_name, region, year_num FROM cat_projects WHERE project_id IN ({in_clause})",
+        f"SELECT project_id, project_name, region, year_num, site FROM cat_projects WHERE project_id IN ({in_clause})",
         id_binds,
     )
     project_by_id = {
-        p["project_id"]: {"name": p.get("project_name"), "region": p.get("region"), "year": p.get("year_num")}
+        p["project_id"]: {"name": p.get("project_name"), "region": p.get("region"), "year": p.get("year_num"),
+                          "site": p.get("site")}
         for p in projects
     }
 
@@ -2816,12 +2972,110 @@ def _species_taxon_lookup() -> Dict[str, str]:
         return {}
 
 
+def _species_export_lookup() -> Dict[str, Dict[str, Any]]:
+    """SPCODE (upper) -> {taxon_name, gencode} for the report-builder columns
+    TAXON_NAME / GENUS_CODE. The species table once imported, else the
+    bundled list_of_coral.csv (same fallback as the QC species lookup)."""
+    lookup: Dict[str, Dict[str, Any]] = {}
+    try:
+        for s in fetch_all("SELECT spcode, taxon_name, gencode FROM cat_coral_species"):
+            code = _norm_code(s.get("spcode"))
+            if code:
+                lookup[code] = {"taxon_name": s.get("taxon_name"), "gencode": s.get("gencode")}
+    except Exception:
+        lookup = {}
+    if not lookup:
+        try:
+            from cat.api.coral_species import load_species_list
+            for s in load_species_list():
+                code = _norm_code(s.get("code"))
+                if code:
+                    lookup[code] = {"taxon_name": s.get("taxon_name"), "gencode": s.get("gencode")}
+        except Exception:
+            lookup = {}
+    return lookup
+
+
+def _site_visit_lookup() -> Dict[Tuple[Optional[str], Optional[str]], Any]:
+    """(SITE, MISSION_ID) upper -> SITEVISITID from cat_site_visits. Also
+    keyed (SITE, None) when a site has exactly one visit with an id, so an
+    annotation without mission_id still resolves. Blank when the table has
+    no sitevisitid values yet (filled from the site-visit CSV)."""
+    out: Dict[Tuple[Optional[str], Optional[str]], Any] = {}
+    try:
+        rows = fetch_all(
+            "SELECT site_name, mission_id, sitevisitid FROM cat_site_visits WHERE sitevisitid IS NOT NULL"
+        )
+    except Exception:
+        return out
+    by_site: Dict[Optional[str], List[Any]] = {}
+    for r in rows:
+        key = export_columns.site_visit_key(r.get("site_name"), r.get("mission_id"))
+        out[key] = r.get("sitevisitid")
+        by_site.setdefault(key[0], []).append(r.get("sitevisitid"))
+    for site, visit_ids in by_site.items():
+        if len(set(visit_ids)) == 1:
+            out.setdefault((site, None), visit_ids[0])
+    return out
+
+
+def _export_report_context(zone=None) -> Dict[str, Any]:
+    return {
+        "species": _species_export_lookup(),
+        "site_visits": _site_visit_lookup(),
+        "format_ts": (lambda v: _format_export_ts(v, zone)) if zone is not None else (lambda v: _gis_value(v)),
+    }
+
+
+def _filter_export_annotations(project_by_id, annotations, sites=None, analysts=None,
+                               transects=None, colony_type=None):
+    return export_columns.filter_rows(
+        annotations,
+        sites=export_columns.parse_list(sites),
+        analysts=export_columns.parse_list(analysts),
+        transects=export_columns.parse_list(transects),
+        colony_type=colony_type,
+        project_sites={pid: p.get("site") for pid, p in project_by_id.items()},
+    )
+
+
+@router.get("/projects/export/columns")
+def export_column_catalog(_current_user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    """Columns the Export page's report builder can pick, in output order."""
+    return {"columns": export_columns.catalog(), "colony_types": list(export_columns.COLONY_TYPES)}
+
+
+@router.get("/projects/export/row-options")
+def export_row_options(
+    project_ids: Optional[str] = None,
+    region: Optional[str] = None,
+    year: Optional[int] = None,
+    scope: Optional[str] = "all",
+    current_user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """Distinct site / analyst / transect values in the selected projects,
+    for the report builder's row filters."""
+    _ensure_oracle_mode()
+    ids = _resolve_export_project_ids(project_ids, region, year, current_user, scope)
+    if not ids:
+        return {"sites": [], "analysts": [], "transects": []}
+    project_by_id, annotations = _fetch_export_annotations(ids)
+    return export_columns.distinct_values(
+        annotations, project_sites={pid: p.get("site") for pid, p in project_by_id.items()}
+    )
+
+
 @router.get("/projects/export/geojson")
 def export_projects_geojson(
     project_ids: Optional[str] = None,
     region: Optional[str] = None,
     year: Optional[int] = None,
     scope: Optional[str] = "all",
+    columns: Optional[str] = None,
+    sites: Optional[str] = None,
+    analysts: Optional[str] = None,
+    transects: Optional[str] = None,
+    colony_type: Optional[str] = None,
     current_user: Dict[str, Any] = Depends(require_auth),
 ) -> Response:
     """Combined GeoJSON export across one or more projects, selected either by
@@ -2833,11 +3087,21 @@ def export_projects_geojson(
     ids = _resolve_export_project_ids(project_ids, region, year, current_user, scope)
 
     features = []
+    selected = export_columns.resolve_columns(export_columns.parse_list(columns))
     if ids:
         project_by_id, annotations = _fetch_export_annotations(ids)
+        annotations = _filter_export_annotations(project_by_id, annotations, sites, analysts, transects, colony_type)
+        ctx = _export_report_context() if selected else None
         for normalized in annotations:
             pid = normalized.get("project_id")
             proj = project_by_id.get(pid) or {}
+            if selected:
+                features.append({
+                    "type": "Feature",
+                    "geometry": normalized.get("geometry"),
+                    "properties": export_columns.build_row(normalized, proj, ctx, selected),
+                })
+                continue
             features.append(
                 {
                     "type": "Feature",
@@ -2877,6 +3141,13 @@ def export_projects_csv(
     region: Optional[str] = None,
     year: Optional[int] = None,
     scope: Optional[str] = "all",
+    tz: Optional[str] = None,
+    tz_offset_min: Optional[int] = None,
+    columns: Optional[str] = None,
+    sites: Optional[str] = None,
+    analysts: Optional[str] = None,
+    transects: Optional[str] = None,
+    colony_type: Optional[str] = None,
     current_user: Dict[str, Any] = Depends(require_auth),
 ) -> Response:
     """Flat CSV export across one or more projects (same selection rules as
@@ -2892,9 +3163,29 @@ def export_projects_csv(
 
     ids = _resolve_export_project_ids(project_ids, region, year, current_user, scope)
     species_lookup = _species_taxon_lookup() if ids else {}
+    zone, _zone_label = _export_tz(tz, tz_offset_min)
 
     buf = io.StringIO()
     writer = csv.writer(buf)
+    selected = export_columns.resolve_columns(export_columns.parse_list(columns))
+    if selected:
+        # Report builder: exactly the chosen columns, standard export names.
+        writer.writerow([c.name for c in selected])
+        if ids:
+            project_by_id, annotations = _fetch_export_annotations(ids)
+            annotations = _filter_export_annotations(project_by_id, annotations, sites, analysts, transects, colony_type)
+            ctx = _export_report_context(zone)
+            for normalized in annotations:
+                row = export_columns.build_row(normalized, project_by_id.get(normalized.get("project_id")) or {},
+                                               ctx, selected)
+                writer.writerow([row[c.name] for c in selected])
+        filename = f"cat_report_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.csv"
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
     writer.writerow([
         "project_id", "project_name", "project_region", "project_year",
         "annotation_id", "created_at", "geometry_type",
@@ -2903,6 +3194,7 @@ def export_projects_csv(
 
     if ids:
         project_by_id, annotations = _fetch_export_annotations(ids)
+        annotations = _filter_export_annotations(project_by_id, annotations, sites, analysts, transects, colony_type)
         for normalized in annotations:
             pid = normalized.get("project_id")
             proj = project_by_id.get(pid) or {}
@@ -2920,7 +3212,7 @@ def export_projects_csv(
                 proj.get("region"),
                 proj.get("year"),
                 normalized.get("annotation_id"),
-                normalized.get("created_at"),
+                _format_export_ts(normalized.get("created_at"), zone),
                 geom.get("type") if isinstance(geom, dict) else None,
                 spcode,
                 species_lookup.get(spcode) if spcode else None,
@@ -2980,8 +3272,10 @@ def _gis_value(value: Any) -> Any:
     return value
 
 
-def _build_gis_layers(project_by_id, annotations, species_lookup):
-    """{layer name: GeoDataFrame} (EPSG:4326) plus a skipped-geometry count."""
+def _build_gis_layers(project_by_id, annotations, species_lookup, columns=None, ctx=None):
+    """{layer name: GeoDataFrame} (EPSG:4326) plus a skipped-geometry count.
+    With `columns` (report builder) each feature carries exactly those
+    export columns; otherwise the base fields plus every stored property."""
     import numbers
 
     import geopandas as gpd
@@ -3009,6 +3303,11 @@ def _build_gis_layers(project_by_id, annotations, species_lookup):
             geom = multi([geom])
         props = ann.get("properties") or {}
         proj = project_by_id.get(ann.get("project_id")) or {}
+        if columns:
+            row = {k: _gis_value(v) for k, v in export_columns.build_row(ann, proj, ctx or {}, columns).items()}
+            rows_by_layer.setdefault(layer, []).append(row)
+            geoms_by_layer.setdefault(layer, []).append(geom)
+            continue
         spcode = props.get("spcode")
         row = {
             "annotation_id": ann.get("annotation_id"),
@@ -3041,7 +3340,8 @@ def _build_gis_layers(project_by_id, annotations, species_lookup):
             elif not all(isinstance(v, numbers.Number) for v in values):
                 # Mixed numbers and text in one property: store as text.
                 df[col] = df[col].map(lambda v: None if v is None or v != v else str(v))
-        _gis_int_columns(df, ("annotation_id", "project_id", "project_year", "version"))
+        _gis_int_columns(df, ("annotation_id", "project_id", "project_year", "version",
+                              "ANNOTATION_ID", "PROJECT_ID", "PROJECT_YEAR", "COLONY_ID"))
         layers[layer] = gpd.GeoDataFrame(df, geometry=geoms_by_layer[layer], crs="EPSG:4326")
     return layers, skipped
 
@@ -3058,7 +3358,8 @@ def _gis_int_columns(df, columns) -> None:
                 pass  # not whole numbers after all; leave as stored
 
 
-def _export_gis_file(ids: List[int], fmt: str) -> Response:
+def _export_gis_file(ids: List[int], fmt: str, columns: Optional[str] = None,
+                     filters: Optional[Dict[str, Any]] = None) -> Response:
     import shutil
 
     import pandas as pd
@@ -3067,7 +3368,12 @@ def _export_gis_file(ids: List[int], fmt: str) -> Response:
     from starlette.background import BackgroundTask
 
     project_by_id, annotations = _fetch_export_annotations(ids)
-    layers, skipped = _build_gis_layers(project_by_id, annotations, _species_taxon_lookup())
+    annotations = _filter_export_annotations(project_by_id, annotations, **(filters or {}))
+    selected = export_columns.resolve_columns(export_columns.parse_list(columns))
+    if selected:
+        layers, skipped = _build_gis_layers(project_by_id, annotations, {}, selected, _export_report_context())
+    else:
+        layers, skipped = _build_gis_layers(project_by_id, annotations, _species_taxon_lookup())
     if not layers:
         raise HTTPException(status_code=404, detail="No annotations with geometry match this selection")
 
@@ -3123,6 +3429,11 @@ def export_projects_gdb(
     region: Optional[str] = None,
     year: Optional[int] = None,
     scope: Optional[str] = "all",
+    columns: Optional[str] = None,
+    sites: Optional[str] = None,
+    analysts: Optional[str] = None,
+    transects: Optional[str] = None,
+    colony_type: Optional[str] = None,
     current_user: Dict[str, Any] = Depends(require_auth),
 ) -> Response:
     """Esri File Geodatabase (zipped .gdb) across one or more projects (same
@@ -3134,7 +3445,8 @@ def export_projects_gdb(
     ids = _resolve_export_project_ids(project_ids, region, year, current_user, scope)
     if not ids:
         raise HTTPException(status_code=404, detail="No projects match this selection")
-    return _export_gis_file(ids, "gdb")
+    return _export_gis_file(ids, "gdb", columns, dict(
+        sites=sites, analysts=analysts, transects=transects, colony_type=colony_type))
 
 
 @router.get("/projects/export/gpkg")
@@ -3143,6 +3455,11 @@ def export_projects_gpkg(
     region: Optional[str] = None,
     year: Optional[int] = None,
     scope: Optional[str] = "all",
+    columns: Optional[str] = None,
+    sites: Optional[str] = None,
+    analysts: Optional[str] = None,
+    transects: Optional[str] = None,
+    colony_type: Optional[str] = None,
     current_user: Dict[str, Any] = Depends(require_auth),
 ) -> Response:
     """Same content as the File Geodatabase export, as one GeoPackage file
@@ -3151,7 +3468,8 @@ def export_projects_gpkg(
     ids = _resolve_export_project_ids(project_ids, region, year, current_user, scope)
     if not ids:
         raise HTTPException(status_code=404, detail="No projects match this selection")
-    return _export_gis_file(ids, "gpkg")
+    return _export_gis_file(ids, "gpkg", columns, dict(
+        sites=sites, analysts=analysts, transects=transects, colony_type=colony_type))
 
 
 @router.post("/projects/{project_id}/overlay-layers")
@@ -3313,6 +3631,9 @@ def _build_transect_geometry(
                 "Seg_ID": f"S{i + 1}",
                 "Trans_ID": trans_id,
                 "Width_m": segment_width_m,
+                # Extent along the transect ("Height" in the resize box), so
+                # every segment can be resized in both dimensions.
+                "Length_m": segment_length_m,
                 "Area_m2": round(segment_length_m * segment_width_m, 3),
             },
         ))
@@ -3418,14 +3739,16 @@ def generate_transect_layers(
     transect_layer = _create_layer(
         f"Transect ({stamp})",
         "transect",
-        {"color": "#ff8c00", "weight": 3, "opacity": 0.9},
+        {"color": "#ff8c00", "weight": 7, "opacity": 0.9},
         transect_features,
     )
     try:
         segment_layer = _create_layer(
             f"Segments ({stamp})",
             "segment",
-            {"color": "#1e90ff", "weight": 1, "opacity": 0.8, "fillOpacity": 0.25},
+            # Border only by default (testers' request): the fill hid the
+            # imagery inside each segment box.
+            {"color": "#1e90ff", "weight": 7, "opacity": 0.8, "fillOpacity": 0, "borderOnly": True},
             segment_features,
         )
     except Exception:
@@ -4266,9 +4589,12 @@ def resize_overlay_feature_width(
     new_corners_wgs = [to_wgs84.transform(cx, cy) for cx, cy in new_corners_utm]
     polygon = Polygon(new_corners_wgs + [new_corners_wgs[0]])
 
-    new_props = {**props, "Width_m": payload.width_m, "Area_m2": round(new_length * payload.width_m, 3)}
-    if payload.length_m is not None:
-        new_props["Length_m"] = new_length
+    new_props = {
+        **props,
+        "Width_m": payload.width_m,
+        "Length_m": round(new_length, 3),
+        "Area_m2": round(new_length * payload.width_m, 3),
+    }
     new_feature_geojson = {"type": "Feature", "geometry": mapping(polygon), "properties": new_props}
 
     execute(
@@ -4519,6 +4845,28 @@ def compare_sites(current_user: Dict[str, Any] = Depends(require_auth)) -> Dict[
         """
     )
     return {"success": True, "sites": rows}
+
+
+@router.get("/compare/match")
+def compare_match_colonies(
+    project_a: int,
+    project_b: int,
+    min_iou: Optional[float] = 0.3,
+    _current_user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """Pair the same colony across two projects for the Compare page's
+    side-by-side view (colony_match.match_colonies): polygons by overlap
+    (IoU >= min_iou), lines/points by distance. Returns annotation-id pairs
+    plus each side's unmatched ids; the page already has the attributes."""
+    _ensure_oracle_mode()
+    if project_a == project_b:
+        raise HTTPException(status_code=400, detail="Pick two different projects")
+    _projects, annotations = _fetch_export_annotations([project_a, project_b])
+    side_a = colony_match.colony_rows([a for a in annotations if a.get("project_id") == project_a])
+    side_b = colony_match.colony_rows([a for a in annotations if a.get("project_id") == project_b])
+    threshold = colony_match.clamp_iou(min_iou)
+    result = colony_match.match_colonies(side_a, side_b, threshold)
+    return {"project_a": project_a, "project_b": project_b, "min_iou": threshold, **result}
 
 
 @router.get("/compare/site-projects")
@@ -4855,6 +5203,21 @@ def _export_tz(tz: Optional[str], tz_offset_min: Optional[int]):
         label = f"UTC{sign}{abs(tz_offset_min) // 60:02d}:{abs(tz_offset_min) % 60:02d}"
         return dt_timezone(timedelta(minutes=tz_offset_min)), label
     return dt_timezone.utc, "UTC"
+
+
+def _format_export_ts(value: Any, zone) -> str:
+    """CSV display format used app-wide: 'YYYY-MM-DD HH:MM' in the viewer's zone.
+    Naive datetimes (Oracle TIMESTAMP) are stored UTC."""
+    if not value:
+        return ""
+    if not isinstance(value, datetime):
+        try:
+            value = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return str(value)
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(zone).strftime("%Y-%m-%d %H:%M")
 
 
 @router.get("/activity/export")

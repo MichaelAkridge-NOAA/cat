@@ -21,9 +21,12 @@ window._catPopoutMode = new URLSearchParams(window.location.search).get('cat_pop
       _ps.textContent =
         'body > *' + KEEP_IDS.map(function(id){ return ':not(#' + id + ')'; }).join('') +
         '{display:none!important}' +
-        '#annotationFormPanel{display:block!important;position:static!important;' +
-        'max-height:none!important;min-height:100vh;width:100%;overflow-y:auto;' +
-        'border-radius:0!important;box-shadow:none!important;padding:16px!important}' +
+        // Flex column filling exactly one window height: form (resizable via
+        // the popout splitter) on top, table taking the rest, each scrolling
+        // on its own — see the cat-popout-panel rules in annotation-v2.css.
+        '#annotationFormPanel{display:flex!important;flex-direction:column!important;position:static!important;' +
+        'max-height:none!important;height:100vh;width:100%;overflow:hidden;box-sizing:border-box;' +
+        'border-radius:0!important;box-shadow:none!important;padding:12px!important}' +
         'body{overflow:auto!important;background:#f0f4ff!important;height:auto!important}';
       document.head.appendChild(_ps);
 
@@ -39,15 +42,17 @@ window._catPopoutMode = new URLSearchParams(window.location.search).get('cat_pop
         });
         var panel = document.getElementById('annotationFormPanel');
         if (panel) {
-          panel.style.setProperty('display', 'block', 'important');
+          panel.style.setProperty('display', 'flex', 'important');
+          panel.style.setProperty('flex-direction', 'column', 'important');
           panel.style.setProperty('position', 'static', 'important');
           panel.style.setProperty('max-height', 'none', 'important');
-          panel.style.setProperty('min-height', '100vh', 'important');
+          panel.style.setProperty('height', '100vh', 'important');
           panel.style.setProperty('width', '100%', 'important');
-          panel.style.setProperty('overflow-y', 'auto', 'important');
+          panel.style.setProperty('overflow', 'hidden', 'important');
+          panel.style.setProperty('box-sizing', 'border-box', 'important');
           panel.style.setProperty('border-radius', '0', 'important');
           panel.style.setProperty('box-shadow', 'none', 'important');
-          panel.style.setProperty('padding', '16px', 'important');
+          panel.style.setProperty('padding', '12px', 'important');
         }
         document.body.style.setProperty('overflow', 'auto', 'important');
         document.body.style.setProperty('background', '#f0f4ff', 'important');

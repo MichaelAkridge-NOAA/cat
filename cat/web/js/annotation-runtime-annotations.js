@@ -50,6 +50,14 @@
       const escH = (v) => (typeof catEscHtml === 'function') ? catEscHtml(v) : String(v);
       const fmtPct = (v) => (v !== undefined && v !== null && v !== '') ? escH(v) + '%' : '-';
       const fmtVal = (v) => (v !== undefined && v !== null && v !== '') ? escH(v) : '-';
+      // Active seconds → "m:ss" (or "h:mm:ss"); blank when never recorded.
+      const fmtDur = (v) => {
+        const s = Math.round(Number(v));
+        if (!isFinite(s) || s <= 0) return '-';
+        const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+        const pad = n => String(n).padStart(2, '0');
+        return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+      };
 
       // Populate table with annotations — descending by ID (newest at top)
       const sortedIndices = annotations
@@ -87,6 +95,8 @@
           <td class="editable" data-field="seglength" data-index="${index}">${fmtVal(ann.seglength)}</td>
           <td class="editable" data-field="segwidth" data-index="${index}">${fmtVal(ann.segwidth)}</td>
           <td data-field="line_length_m" data-index="${index}" style="color:#555;font-style:italic;">${ann.line_length_m != null ? ann.line_length_m + ' m' : ''}</td>
+          <td data-field="annotation_time_seconds" data-index="${index}" data-sort="${Number(ann.annotation_time_seconds) || 0}" style="color:#555;">${fmtDur(ann.annotation_time_seconds)}</td>
+          <td data-field="edit_time_seconds" data-index="${index}" data-sort="${Number(ann.edit_time_seconds) || 0}" style="color:#555;">${fmtDur(ann.edit_time_seconds)}</td>
           <td class="editable" data-field="rdcause1" data-index="${index}">${fmtVal(ann.rdcause1)}</td>
           <td class="editable" data-field="rd_1" data-index="${index}">${fmtPct(ann.rd_1)}</td>
           <td class="editable" data-field="rdcause2" data-index="${index}">${fmtVal(ann.rdcause2)}</td>
@@ -110,7 +120,7 @@
               : ''}
             <button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteAnnotation(${index})" title="Delete">🗑️</button>
           </td>
-          <td data-field="created_at" data-index="${index}" style="color:#6b7280; font-size:11px; white-space:nowrap;">${ann.created_at ? new Date(ann.created_at).toLocaleString() : '-'}</td>
+          <td data-field="created_at" data-index="${index}" data-sort="${ann.created_at ? (catParseDate(ann.created_at)?.getTime() ?? '') : ''}" style="color:#6b7280; font-size:11px; white-space:nowrap;">${ann.created_at ? catFormatDateTime(ann.created_at) : '-'}</td>
         `;
         
         // Add click handler AFTER innerHTML (so it doesn't get wiped out)
@@ -281,9 +291,17 @@
     }
     
     // Make table cell editable inline
+    // A table edit counts as work time only when the value really changed
+    // ('', null, undefined and '-' all mean empty; 5 and "5" are equal).
+    function _cellValueChanged(a, b) {
+      const norm = v => (v === undefined || v === null || v === '-') ? '' : String(v).trim();
+      return norm(a) !== norm(b);
+    }
+
     function makeTableCellEditable(cell) {
       // Don't allow editing if already editing
       if (cell.classList.contains('editing')) return;
+      if (typeof window.catNoteWorkActivity === "function") window.catNoteWorkActivity(); // table work starts the timer too
       
       const field = cell.dataset.field;
       const index = parseInt(cell.dataset.index);
@@ -417,6 +435,7 @@
       const saveEdit = () => {
         // Snapshot for undo
         const prevAnnotation = { ...annotation };
+        const _oldValue = prevAnnotation[field];
 
         let newValue = inputElement.value.trim();
 
@@ -445,6 +464,8 @@
             annotation.properties[field] = newValue;
           }
         }
+        // Only a real change counts; otherwise the seconds roll into the next edit.
+        if (_cellValueChanged(_oldValue, annotation[field]) && typeof window.catAddEditTime === "function") window.catAddEditTime(annotation);
         if (isOracleProjectMode()) {
           annotation._syncStatus = 'pending';
         }
@@ -661,6 +682,7 @@
       const saveTableEdit = () => {
         if (_editSaved) return;
         _editSaved = true;
+        const _oldValue = annotation[field];
         const newValue = input.value.trim();
         
         if (newValue === '' || newValue === '-') {
@@ -676,6 +698,8 @@
             annotation.properties[field] = newValue;
           }
         }
+        // Only a real change counts; otherwise the seconds roll into the next edit.
+        if (_cellValueChanged(_oldValue, annotation[field]) && typeof window.catAddEditTime === "function") window.catAddEditTime(annotation);
         if (isOracleProjectMode()) {
           annotation._syncStatus = 'pending';
         }
@@ -803,6 +827,7 @@
     
     // Open edit modal with annotation data
     function openEditModal(index) {
+      if (typeof window.catNoteWorkActivity === "function") window.catNoteWorkActivity();
       const annotation = annotations[index];
       if (!annotation) {
         console.error('Annotation not found:', index);
@@ -1172,6 +1197,7 @@
       // pending, so autosave skipped it and the badge said "Saved".
       hasUnsavedChanges = true;
       if (typeof isOracleProjectMode === 'function' && isOracleProjectMode()) {
+        if (typeof window.catAddEditTime === "function") window.catAddEditTime(annotation);
         annotation._syncStatus = 'pending';
         // Same save path in the main window and the popout (autosave walks
         // the annotations array, so it works without map layers). Tell other
@@ -1196,6 +1222,7 @@
     let currentEditingLayer = null;
     
     function enableGeometryEdit(index) {
+      if (typeof window.catNoteWorkActivity === "function") window.catNoteWorkActivity(); // start the clock when editing starts
       const ann = annotations[index];
       if (!ann) {
         console.error('Annotation not found:', index);
@@ -1333,7 +1360,15 @@
           // Fallback to toGeoJSON if function not available
           ann.geometry = layerToSave.toGeoJSON().geometry;
         }
-        
+        // Keep the derived line length in step with the edited vertices —
+        // it used to be computed only at create time, so a reshaped line
+        // saved its new geometry with the old length.
+        if (typeof window.computeLineLengthM === 'function') {
+          const len = window.computeLineLengthM(ann.geometry);
+          if (len !== null) ann.line_length_m = len;
+        }
+        if (typeof updateAnnotationTable === 'function') updateAnnotationTable();
+
         // Update the layer's annotationData as well
         layerToSave.annotationData = ann;
         
@@ -1364,6 +1399,7 @@
           // separate direct PUT. The direct PUT marked the annotation synced
           // even if it was edited again while the request was in flight, and
           // on 404 re-created annotations that someone else had deleted.
+          if (typeof window.catAddEditTime === "function") window.catAddEditTime(ann); // reshaping counts as work time
           ann._syncStatus = 'pending';
           hasUnsavedChanges = true;
           setAutoSaveBadge('pending', '🔵 Unsaved changes');

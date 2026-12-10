@@ -41,6 +41,125 @@
     }
     window._catSetPopoutFormState = _setPopoutFormState;
 
+    // ── Popout layout: hide/resize the form, table fills the rest ──
+    // Testers asked to shrink or hide the form (and so grow the table) in
+    // the popout. A splitter between the two sets the form's height, the
+    // "Form" buttons give quick presets and a Hide/Show toggle. The table's
+    // own S/M/L presets are hidden here (CSS) since it always fills the
+    // remaining space. Choice is remembered per browser.
+    const POPOUT_FORM_H_KEY = 'cat_popout_form_h';
+    const POPOUT_FORM_HIDDEN_KEY = 'cat_popout_form_hidden';
+    function _setupPopoutLayoutControls(panel, statusBar) {
+      const formWrap = panel && panel.querySelector(':scope > .form-section-wrap');
+      const listWrap = panel && panel.querySelector(':scope > .annotations-list-wrap');
+      if (!formWrap || !listWrap) return;
+
+      const splitter = document.createElement('div');
+      splitter.id = 'popoutSplitter';
+      splitter.title = 'Drag to resize the form and the table';
+      formWrap.insertAdjacentElement('afterend', splitter);
+
+      const minH = 40;
+      const maxH = () => Math.max(minH, window.innerHeight - 160);
+      const presets = { S: 0.25, M: 0.45, L: 0.7 };
+      let hidden = false;
+
+      const controls = document.createElement('span');
+      controls.className = 'popout-layout-controls';
+      controls.innerHTML =
+        '<span class="plc-label">Form:</span>' +
+        '<button type="button" data-act="toggle" title="Hide the form so the table fills the window">Hide</button>' +
+        '<button type="button" data-preset="S" title="Small form, large table">S</button>' +
+        '<button type="button" data-preset="M" title="Medium form">M</button>' +
+        '<button type="button" data-preset="L" title="Large form, small table">L</button>';
+      statusBar.insertBefore(controls, statusBar.firstChild);
+      const toggleBtn = controls.querySelector('[data-act="toggle"]');
+
+      // ↻ Refresh: reload this table from the database and ask the main
+      // window to run its full in-place refresh (map + overlays + table).
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.title = 'Refresh the table (and the main window map) without reloading';
+      refreshBtn.innerHTML = '<span class="popout-refresh-btn">↻</span> Refresh';
+      refreshBtn.addEventListener('click', async function() {
+        if (refreshBtn.disabled) return;
+        refreshBtn.disabled = true;
+        const icon = refreshBtn.querySelector('.popout-refresh-btn');
+        if (icon) icon.classList.add('is-refreshing');
+        try {
+          try { _ch.postMessage({ type: 'refresh-request' }); } catch (e) {}
+          let ok = false;
+          if (typeof refreshAnnotationsFromDb === 'function') ok = await refreshAnnotationsFromDb();
+          if (ok && typeof showStatus === 'function') {
+            const n = (typeof annotations !== 'undefined' && annotations) ? annotations.length : 0;
+            showStatus('✅ Refreshed — ' + n + ' annotation' + (n !== 1 ? 's' : ''), 'success');
+          }
+        } catch (e) {
+          console.warn('Refresh failed:', e);
+        } finally {
+          refreshBtn.disabled = false;
+          if (icon) icon.classList.remove('is-refreshing');
+        }
+      });
+      controls.appendChild(refreshBtn);
+
+      function setHeight(px, persist) {
+        const h = Math.round(Math.min(maxH(), Math.max(minH, px)));
+        panel.style.setProperty('--popout-form-h', h + 'px');
+        if (persist) { try { localStorage.setItem(POPOUT_FORM_H_KEY, String(h)); } catch (e) {} }
+        controls.querySelectorAll('[data-preset]').forEach(b => b.classList.remove('active'));
+      }
+      function setHidden(h) {
+        hidden = !!h;
+        formWrap.classList.toggle('popout-form-hidden', hidden);
+        toggleBtn.textContent = hidden ? 'Show' : 'Hide';
+        toggleBtn.title = hidden ? 'Show the annotation form' : 'Hide the form so the table fills the window';
+        toggleBtn.classList.toggle('active', hidden);
+        try { localStorage.setItem(POPOUT_FORM_HIDDEN_KEY, hidden ? '1' : '0'); } catch (e) {}
+      }
+      window._catPopoutShowForm = () => { if (hidden) setHidden(false); };
+
+      controls.addEventListener('click', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        if (btn.dataset.act === 'toggle') { setHidden(!hidden); return; }
+        const frac = presets[btn.dataset.preset];
+        if (frac) {
+          setHidden(false);
+          setHeight(window.innerHeight * frac, true);
+          btn.classList.add('active');
+        }
+      });
+
+      splitter.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const startY = e.clientY;
+        const startH = formWrap.getBoundingClientRect().height;
+        splitter.classList.add('dragging');
+        splitter.setPointerCapture && splitter.setPointerCapture(e.pointerId);
+        const onMove = (ev) => setHeight(startH + (ev.clientY - startY), false);
+        const onUp = () => {
+          splitter.classList.remove('dragging');
+          splitter.removeEventListener('pointermove', onMove);
+          splitter.removeEventListener('pointerup', onUp);
+          splitter.removeEventListener('pointercancel', onUp);
+          setHeight(formWrap.getBoundingClientRect().height, true);
+        };
+        splitter.addEventListener('pointermove', onMove);
+        splitter.addEventListener('pointerup', onUp);
+        splitter.addEventListener('pointercancel', onUp);
+      });
+      // Double-click the splitter to reset to the default split.
+      splitter.addEventListener('dblclick', () => setHeight(window.innerHeight * presets.M, true));
+
+      let saved = NaN;
+      try { saved = parseInt(localStorage.getItem(POPOUT_FORM_H_KEY), 10); } catch (e) {}
+      if (isFinite(saved)) setHeight(saved, false);
+      let savedHidden = false;
+      try { savedHidden = localStorage.getItem(POPOUT_FORM_HIDDEN_KEY) === '1'; } catch (e) {}
+      setHidden(savedHidden);
+    }
+
     if (_mode) {
       // ── Popout window setup ──
       document.body.classList.add('cat-popout-' + _mode);
@@ -72,6 +191,7 @@
         '<span id="popoutSaveMirror" style="display:none;"></span>' +
         '<span id="popoutLinkMirror" style="margin-left:auto;color:#6c757d;">🔗 waiting for main window…</span>';
       if (panel) panel.insertBefore(_statusBar, panel.firstChild);
+      _setupPopoutLayoutControls(panel, _statusBar);
 
       // Start in the waiting state: nothing has been drawn for this popout yet.
       _setPopoutFormState(false);
@@ -96,11 +216,23 @@
             s.style.display = msg.badgeVisible ? 'inline' : 'none';
             s.textContent = msg.badgeText || '';
           }
+          // Main window's active timer seconds + attribution mark, so time
+          // spent in the pop-out is credited to annotations (core.js).
+          if (typeof msg.elapsedSeconds === 'number') {
+            const prev = window._catMirroredTimer;
+            const mark = typeof msg.attributionMark === 'number' ? msg.attributionMark : 0;
+            // Keep a locally consumed mark until the main window catches up.
+            window._catMirroredTimer = {
+              elapsed: msg.elapsedSeconds,
+              mark: (prev && prev.mark > mark && prev.mark <= msg.elapsedSeconds) ? prev.mark : mark
+            };
+          }
         }
         if (msg.type === 'new-shape') {
           window._popoutGeometry = msg.geometry;
           window._popoutShapeType = msg.shapeType;
           _setPopoutFormState(true);
+          if (typeof window._catPopoutShowForm === 'function') window._catPopoutShowForm();
           if (typeof showStatus === 'function') showStatus('Shape received — fill in the form and click Save', 'info');
           // Focus the species field so the user can start typing immediately
           window.focus();
@@ -158,6 +290,21 @@
       // Announce readiness to main window (so main can send pending shape)
       _ch.postMessage({ type: 'popout-ready', mode: _mode });
 
+      // Typing/clicking/scrolling here is activity for the main window's idle
+      // auto-pause (its own listeners only see the main document). Throttled.
+      let _lastActivityPing = 0;
+      const _pingActivity = function() {
+        const now = Date.now();
+        if (now - _lastActivityPing < 20000) return;
+        _lastActivityPing = now;
+        try {
+          _ch.postMessage({ type: 'user-activity', project_id: (typeof currentProject !== 'undefined' && currentProject) ? currentProject.project_id : null });
+        } catch (e) { /* channel closed */ }
+      };
+      ['mousemove', 'pointerdown', 'keydown', 'input', 'wheel'].forEach(function(evt) {
+        document.addEventListener(evt, _pingActivity, { passive: true, capture: true });
+      });
+
       // Tell main window when this popout closes so it can restore the panel
       window.addEventListener('beforeunload', function() {
         _ch.postMessage({ type: 'popout-closed' });
@@ -174,7 +321,10 @@
           timerVisible: !!timerEl && getComputedStyle(timerEl).display !== 'none',
           timerText: timerText ? timerText.textContent : null,
           badgeVisible: !!badge && getComputedStyle(badge).display !== 'none',
-          badgeText: badge ? badge.textContent : null
+          badgeText: badge ? badge.textContent : null,
+          ...(typeof window.catAttributionState === 'function'
+            ? (function() { const a = window.catAttributionState(); return { elapsedSeconds: a.elapsed, attributionMark: a.mark }; })()
+            : {})
         });
       }
       window._catBroadcastStatus = _broadcastStatus;
@@ -248,6 +398,22 @@
             refreshAnnotations({ auto: true }).catch(function(e) { console.warn('Refresh failed:', e); });
           }
         }
+        if (msg.type === 'user-activity' && _isForThisProject(msg)) {
+          if (typeof window.catIdleActivity === 'function') window.catIdleActivity();
+        }
+        if (msg.type === 'work-activity' && _isForThisProject(msg)) {
+          // Work in the pop-out starts/resumes this window's timer; when the
+          // pop-out credited the time to an annotation, move our mark past it.
+          if (typeof window.catNoteWorkActivity === 'function') window.catNoteWorkActivity();
+          if (msg.consumed && typeof window.catTakeActiveSeconds === 'function') window.catTakeActiveSeconds();
+          if (typeof window._catBroadcastStatus === 'function') window._catBroadcastStatus();
+        }
+        if (msg.type === 'refresh-request') {
+          // Pop-out's ↻ Refresh: run the full in-place refresh here too.
+          if (typeof window.catRefreshAll === 'function') {
+            window.catRefreshAll().catch(function(e) { console.warn('Refresh failed:', e); });
+          }
+        }
         if (msg.type === 'popout-ready') {
           // Send an immediate snapshot so the popout doesn't wait up to 1s for its first paint.
           _broadcastStatus();
@@ -279,9 +445,24 @@
     // message is kept as a secondary, faster path when it does arrive.
     let _popoutCloseWatcher = null;
 
+    // While the panel is popped out, give the map the space the docked-right
+    // panel reserved (body.layout-docked keeps #map's right edge at
+    // --panel-width, which left an empty white strip). The dock setting
+    // itself is untouched, so the panel docks again when the popout closes.
+    function _setPanelPoppedOut(on) {
+      const was = document.body.classList.contains('cat-panel-popped-out');
+      document.body.classList.toggle('cat-panel-popped-out', !!on);
+      if (was !== !!on) {
+        setTimeout(() => {
+          try { if (typeof map !== 'undefined' && map && map.invalidateSize) map.invalidateSize(); } catch (e) {}
+        }, 50);
+      }
+    }
+
     function _restoreMainPanel() {
       const mainPanel = document.getElementById('annotationFormPanel');
       if (mainPanel) mainPanel.style.display = '';
+      _setPanelPoppedOut(false);
       if (_popoutCloseWatcher) {
         clearInterval(_popoutCloseWatcher);
         _popoutCloseWatcher = null;
@@ -331,6 +512,7 @@
       // Hide the entire annotation panel while the popout is open
       const mainPanel = document.getElementById('annotationFormPanel');
       if (mainPanel) mainPanel.style.display = 'none';
+      _setPanelPoppedOut(true);
 
       if (_popoutCloseWatcher) clearInterval(_popoutCloseWatcher);
       const popoutRef = window._annotationPopout;

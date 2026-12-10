@@ -282,19 +282,120 @@
     function incrementAnnotationCount() {
       timerState.annotationCount++;
       console.log('📝 Annotation count:', timerState.annotationCount);
+      // The cat buddy pounces on each save (annotation-runtime-cat-buddy.js).
+      try { window.dispatchEvent(new CustomEvent('cat:annotation-saved', { detail: { count: timerState.annotationCount } })); } catch (e) { /* ignore */ }
     }
     
-    function getAnnotationTime() {
-      // Return time spent on current annotation in seconds
-      if (timerState.annotationStartTime) {
-        const elapsed = Math.floor((Date.now() - timerState.annotationStartTime) / 1000);
-        return elapsed;
+    // ── Active-time attribution ───────────────────────────────────────────
+    // Per-annotation time used to be wall clock since the last save, so
+    // pauses, idle time and breaks were counted (the first shape after lunch
+    // got the whole lunch), and editing later added nothing. Time is now
+    // taken from the session timer's ACTIVE seconds (pauses excluded): each
+    // create/edit gets the active seconds since the previous attribution.
+    let _attributionMark = 0;
+
+    // Timer active seconds right now (elapsedSeconds only ticks once a second).
+    function _activeElapsedNow() {
+      if (timerState.isRunning && !timerState.isPaused && timerState.startTime) {
+        return Math.max(0, Math.floor((Date.now() - timerState.startTime) / 1000));
       }
-      return 0;
+      return timerState.elapsedSeconds || 0;
     }
-    
+
+    // Any real work (table edit, geometry edit, bulk update, segment resize,
+    // form save): start or resume the timer and reset the idle countdown.
+    // Drawing used to be the only thing that started the clock, so people who
+    // came back later to fix lines or fill in the table were never timed.
+    // The pop-out has no timer of its own: the main window owns it and
+    // mirrors its active seconds + attribution mark in 'status-sync'
+    // (window._catMirroredTimer). Work done in the pop-out is reported back
+    // so the main window starts/resumes its timer and moves its mark.
+    function _popoutPost(msg) {
+      try {
+        if (window._catChannel) {
+          window._catChannel.postMessage(Object.assign({
+            project_id: (typeof currentProject !== 'undefined' && currentProject) ? currentProject.project_id : null
+          }, msg));
+        }
+      } catch (e) { /* best effort */ }
+    }
+
+    function catNoteWorkActivity() {
+      if (window.catReadOnly) return;
+      if (window._catPopoutMode) { _popoutPost({ type: 'work-activity' }); return; }
+      if (typeof startTimerForAnnotating === 'function') startTimerForAnnotating();
+      if (typeof window.catIdleActivity === 'function') window.catIdleActivity();
+    }
+    window.catNoteWorkActivity = catNoteWorkActivity;
+
+    // For the pop-out mirror (annotation-runtime-popout.js _broadcastStatus).
+    window.catAttributionState = function () {
+      return { elapsed: _activeElapsedNow(), mark: _attributionMark };
+    };
+
+    // Active seconds since the last attribution; moves the mark forward.
+    function catTakeActiveSeconds() {
+      if (window._catPopoutMode) {
+        const m = window._catMirroredTimer;
+        if (!m) return 0;
+        const d = Math.max(0, (m.elapsed || 0) - (m.mark || 0));
+        m.mark = m.elapsed; // don't hand the same seconds out twice before the next sync
+        _popoutPost({ type: 'work-activity', consumed: true });
+        return d;
+      }
+      const now = _activeElapsedNow();
+      if (now < _attributionMark) _attributionMark = 0; // timer restarted from 0
+      const delta = now - _attributionMark;
+      _attributionMark = now;
+      return Math.max(0, delta);
+    }
+    window.catTakeActiveSeconds = catTakeActiveSeconds;
+
+    // Add the active time since the last attribution to edited annotations'
+    // edit_time_seconds, split evenly when several rows changed at once (bulk
+    // update / batch fill). annotation_time_seconds (time to create) is kept.
+    function catAddEditTime(anns) {
+      if (window.catReadOnly) return;
+      const list = (Array.isArray(anns) ? anns : [anns]).filter(Boolean);
+      catNoteWorkActivity();
+      const secs = catTakeActiveSeconds();
+      if (!list.length || secs <= 0) return;
+      const share = secs / list.length;
+      list.forEach(a => {
+        const prev = Number(a.edit_time_seconds) || 0;
+        a.edit_time_seconds = Math.round((prev + share) * 10) / 10;
+        if (a.properties && typeof a.properties === 'object') a.properties.edit_time_seconds = a.edit_time_seconds;
+        // A cell edit only redraws that cell, so refresh the Edit Time cell too.
+        try {
+          const idx = (typeof annotations !== 'undefined' && annotations) ? annotations.indexOf(a) : -1;
+          const td = idx >= 0 && document.querySelector(`#annotationTable td[data-field="edit_time_seconds"][data-index="${idx}"]`);
+          if (td) {
+            const s = Math.round(a.edit_time_seconds), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+            const p = n => String(n).padStart(2, '0');
+            td.textContent = h ? `${h}:${p(m)}:${p(x)}` : `${m}:${p(x)}`;
+            td.dataset.sort = String(a.edit_time_seconds);
+          }
+        } catch (e) { /* display only */ }
+      });
+    }
+    window.catAddEditTime = catAddEditTime;
+
+    function getAnnotationTime() {
+      // Active seconds spent on this annotation since the previous one was
+      // saved (or since the timer started). Peek only; the mark moves on
+      // resetAnnotationTimer() after a successful save.
+      if (window._catPopoutMode) {
+        const m = window._catMirroredTimer;
+        return m ? Math.max(0, (m.elapsed || 0) - (m.mark || 0)) : 0;
+      }
+      const now = _activeElapsedNow();
+      return Math.max(0, now - (now < _attributionMark ? 0 : _attributionMark));
+    }
+
     function resetAnnotationTimer() {
-      // Reset timer for next annotation
+      // Next annotation starts counting from here.
+      if (window._catPopoutMode) { catTakeActiveSeconds(); return; }
+      _attributionMark = _activeElapsedNow();
       timerState.annotationStartTime = Date.now();
     }
     

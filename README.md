@@ -41,6 +41,8 @@ Perfect for field research environments where simplicity, speed, and reliability
 
 ## Quick Start
 
+> **Updating an existing Cloud Workstation deployment?** See [UPDATE.md](UPDATE.md). For what changed in each release, see [CHANGELOG.md](CHANGELOG.md).
+
 ### Prerequisites
 - Python 3.9 or higher
 - Local Installation & usage only. (*Note: database and cloud version in development.)

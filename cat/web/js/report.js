@@ -204,7 +204,7 @@
     const lines = [];
     lines.push(csvRow(['CAT Project Report']));
     lines.push(csvRow(['Project', '#' + data.project_id + ' — ' + (data.project_name || '')]));
-    lines.push(csvRow(['Generated', new Date().toISOString()]));
+    lines.push(csvRow(['Generated', catFormatDateTime(new Date())]));
     lines.push('');
 
     // Summary

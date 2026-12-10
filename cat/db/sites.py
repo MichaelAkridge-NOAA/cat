@@ -73,6 +73,8 @@ def load_visit_info_csv() -> Dict[str, List[dict]]:
     with open(_SITE_VISIT_CSV, newline="", encoding="utf-8") as fh:
         fh.readline()  # skip group-label header row
         reader = csv.DictReader(fh)
+        sitevisitid_col = next((c for c in (reader.fieldnames or [])
+                                if c and c.strip().lower() == "sitevisitid"), None)
         for row in reader:
             name = (row.get("Site") or row.get("site") or "").strip()
             if not name:
@@ -91,6 +93,9 @@ def load_visit_info_csv() -> Dict[str, List[dict]]:
 
             raw_depth_bin = _s("Depth Bin") or ""
             visit = {
+                # Official visit id, once the visit sheet has a SITEVISITID
+                # column (any case); the export's SITEVISITID. Blank until then.
+                "sitevisitid":       _s(sitevisitid_col) if sitevisitid_col else None,
                 "mission_id":        _s("Mission ID"),
                 "occ_site_id":       _s("OCC Site ID"),
                 "survey_date":       _s("Date"),
@@ -225,6 +230,16 @@ def count_db_sites() -> int:
         return 0
 
 
+_ADD_SITEVISITID_COLUMN = """
+    BEGIN
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (sitevisitid VARCHAR2(120))';
+    EXCEPTION
+        WHEN OTHERS THEN
+            IF SQLCODE != -1430 THEN RAISE; END IF;
+    END;
+"""
+
+
 def seed_sites_from_csv() -> dict:
     """Replace Oracle reference data with the bundled 2026 site data.
 
@@ -247,6 +262,7 @@ def seed_sites_from_csv() -> dict:
         for visit in site["visits"]:
             visit_rows.append({
                 "site_name":         name,
+                "sitevisitid":       visit.get("sitevisitid"),
                 "mission_id":        visit.get("mission_id"),
                 "occ_site_id":       visit.get("occ_site_id"),
                 "survey_date":       visit.get("survey_date"),
@@ -291,13 +307,13 @@ def seed_sites_from_csv() -> dict:
 
     visit_insert = """
         INSERT INTO cat_site_visits (
-            site_name, mission_id, occ_site_id, survey_date, cruise_leg,
+            site_name, sitevisitid, mission_id, occ_site_id, survey_date, cruise_leg,
             photographer, team, camera_number, region, island, sector, reef_zone,
             depth_bin, survey_size, latitude, longitude, survey_type, total_images,
             notes, processing_status, color_correct, exposure_correct, mosaic_issues,
             modeling_priority, annotation_time, piclea_file_path
         ) VALUES (
-            :site_name, :mission_id, :occ_site_id, :survey_date, :cruise_leg,
+            :site_name, :sitevisitid, :mission_id, :occ_site_id, :survey_date, :cruise_leg,
             :photographer, :team, :camera_number, :region, :island, :sector,
             :reef_zone, :depth_bin, :survey_size, :latitude, :longitude,
             :survey_type, :total_images, :notes, :processing_status,
@@ -314,6 +330,9 @@ def seed_sites_from_csv() -> dict:
             active_names = set(sites_base)
             stale_rows = [{"site_name": name} for name in current_names - active_names]
 
+            # startup.sh seeds before the server's schema bootstrap runs, so
+            # an upgraded database may not have this column yet.
+            cur.execute(_ADD_SITEVISITID_COLUMN)
             cur.execute("DELETE FROM cat_site_visits")
             cur.executemany(site_merge, site_rows)
             cur.executemany(visit_insert, visit_rows)

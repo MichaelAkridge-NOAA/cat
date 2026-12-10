@@ -1,14 +1,19 @@
 """User login/session API for CAT (Oracle mode only)."""
 
-from typing import Any, Dict, Optional
+import json
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 
+from cat.db import app_settings as app_settings_db
 from cat.db import auth as auth_db
 from cat.db.config import get_auth_settings, is_oracle_backend_enabled
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+# preferences["cat_buddy"] holds the cat buddy's progress; only PUT /cat-buddy writes it.
+CAT_BUDDY_KEY = "cat_buddy"
 
 
 def _ensure_oracle_mode() -> None:
@@ -182,7 +187,15 @@ def put_preferences(
     payload: PreferencesUpdate,
     current_user: Dict[str, Any] = Depends(require_auth),
 ) -> Dict[str, Any]:
-    preferences = auth_db.update_preferences(current_user["user_id"], payload.preferences)
+    # The cat buddy's progress is written only by PUT /cat-buddy. The
+    # Preferences page sends back the whole blob it loaded, so without this a
+    # save there would roll the cat back to whatever it was when the page opened.
+    incoming = dict(payload.preferences)
+    stored = auth_db.get_preferences(current_user["user_id"])
+    incoming.pop(CAT_BUDDY_KEY, None)
+    if CAT_BUDDY_KEY in stored:
+        incoming[CAT_BUDDY_KEY] = stored[CAT_BUDDY_KEY]
+    preferences = auth_db.update_preferences(current_user["user_id"], incoming)
     auth_db.update_profile(
         current_user["user_id"],
         display_name=payload.display_name,
@@ -202,6 +215,107 @@ def put_password(
     if not ok:
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     return {"success": True}
+
+
+# ---------------------------------------------------------------------------
+# Cat buddy progress (stored under preferences["cat_buddy"])
+# ---------------------------------------------------------------------------
+# A dedicated route rather than PUT /preferences: that one replaces the whole
+# preferences dict, which overlay_style, v2 defaults and the preferences page
+# also use. The cat saves every minute, so it merges only its own key.
+
+CAT_BUDDY_MAX_BYTES = 4096
+
+
+class CatBuddyState(BaseModel):
+    v: int = Field(default=1, ge=1, le=100)
+    xp: int = Field(default=0, ge=0, le=10_000_000)
+    level: int = Field(default=1, ge=1, le=1000)
+    pets: int = Field(default=0, ge=0, le=10_000_000)
+    unlocked: List[str] = Field(default_factory=list, max_length=50)
+    equipped: List[str] = Field(default_factory=list, max_length=50)
+    today: Dict[str, Any] = Field(default_factory=dict)
+    adopted: Optional[str] = Field(default=None, max_length=40)  # date the box was opened
+    name: Optional[str] = Field(default=None, max_length=40)     # owner's rename; None = generated name
+    seen: List[str] = Field(default_factory=list, max_length=30)  # seasonal items already auto-worn
+
+
+@router.get("/cat-buddy")
+def get_cat_buddy(current_user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    prefs = auth_db.get_preferences(current_user["user_id"])
+    state = prefs.get(CAT_BUDDY_KEY)
+    return {"success": True, "state": state if isinstance(state, dict) else {}}
+
+
+@router.put("/cat-buddy")
+def put_cat_buddy(
+    payload: CatBuddyState,
+    current_user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    state = payload.model_dump()
+    name = (state.get("name") or "").strip()
+    state["name"] = "".join(ch for ch in name if ch.isprintable())[:24] or None
+    if any(len(s) > 40 for s in state["unlocked"] + state["equipped"] + state["seen"]):
+        raise HTTPException(status_code=400, detail="Item names are too long")
+    if len(json.dumps(state)) > CAT_BUDDY_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Cat buddy state is too large")
+    prefs = auth_db.get_preferences(current_user["user_id"])
+    prefs[CAT_BUDDY_KEY] = state
+    auth_db.update_preferences(current_user["user_id"], prefs)
+    return {"success": True, "state": state}
+
+
+# ---------------------------------------------------------------------------
+# Deployment-wide switches (admin) + the Cat Cafe
+# ---------------------------------------------------------------------------
+
+class AppSettingsUpdate(BaseModel):
+    cat_buddy_enabled: Optional[bool] = None
+    cat_cafe_enabled: Optional[bool] = None
+
+
+@router.get("/app-settings")
+def get_app_settings(_current_user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    return {"success": True, "settings": app_settings_db.get_all()}
+
+
+@router.put("/admin/app-settings")
+def put_app_settings(
+    payload: AppSettingsUpdate,
+    admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    for key, value in payload.model_dump(exclude_none=True).items():
+        app_settings_db.set_value(key, value, admin["user_id"])
+    return {"success": True, "settings": app_settings_db.get_all()}
+
+
+@router.get("/cat-cafe")
+def get_cat_cafe(current_user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    """Everyone's adopted cats. Only what the cafe shows: no XP or daily stats."""
+    if not app_settings_db.get_all().get("cat_cafe_enabled"):
+        raise HTTPException(status_code=403, detail="The Cat Cafe is closed")
+    cats = []
+    for user in auth_db.list_users(limit=1000):
+        if not user.get("is_active"):
+            continue
+        try:
+            prefs = json.loads(user.get("preferences_json") or "{}")
+        except (TypeError, ValueError):
+            continue
+        cat = prefs.get(CAT_BUDDY_KEY) if isinstance(prefs, dict) else None
+        if not isinstance(cat, dict) or not cat.get("adopted"):
+            continue
+        cats.append({
+            "username": user["username"],
+            "owner": user.get("display_name") or user["username"],
+            "is_me": user["user_id"] == current_user["user_id"],
+            "name": cat.get("name"),
+            "level": cat.get("level") or 1,
+            "equipped": [e for e in (cat.get("equipped") or []) if isinstance(e, str)][:10],
+            "adopted": cat.get("adopted"),
+        })
+    cats.sort(key=lambda c: (str(c["adopted"]), c["username"]))
+    return {"success": True, "cats": cats}
 
 
 # ---------------------------------------------------------------------------

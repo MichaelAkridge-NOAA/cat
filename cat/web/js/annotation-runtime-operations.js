@@ -38,6 +38,11 @@
       event.layers.eachLayer(function (layer) {
         if (layer.annotationData) {
           layer.annotationData.geometry = getFullPrecisionGeometry(layer);
+          if (typeof window.computeLineLengthM === 'function') {
+            const len = window.computeLineLengthM(layer.annotationData.geometry);
+            if (len !== null) layer.annotationData.line_length_m = len;
+          }
+          if (typeof window.catAddEditTime === "function") window.catAddEditTime(layer.annotationData);
           layer.annotationData._syncStatus = 'pending';
           changed++;
           return;
@@ -897,7 +902,7 @@
     // never discard — just skip if this tab has unsaved changes.
     async function refreshAnnotations(opts) {
       opts = opts || {};
-      if (!currentCOG && !isOracleProjectMode()) return;
+      if (!currentCOG && !isOracleProjectMode()) return false;
 
       // A refresh rebuilds everything from the server, so any change not yet
       // saved would be thrown away. It used to be — and refresh runs on its
@@ -913,7 +918,7 @@
         if (stillUnsaved > 0) {
           if (opts.auto) {
             console.log(`Refresh from another window skipped: ${stillUnsaved} unsaved change(s) here`);
-            return;
+            return false;
           }
           const discard = await catConfirm(
             `${stillUnsaved} change(s) in this tab could not be saved yet.\n\nRefreshing now will DISCARD them. Export a backup first if unsure.\n\nDiscard and refresh?`,
@@ -921,7 +926,7 @@
           );
           if (!discard) {
             showStatus(`Refresh cancelled — ${stillUnsaved} unsaved change(s) kept. Saving keeps retrying.`, 'info');
-            return;
+            return false;
           }
         }
       }
@@ -938,7 +943,8 @@
         
         if (!response.ok) {
           console.error(`Failed to refresh annotations: ${response.status} ${response.statusText}`);
-          return;
+          if (!opts.auto) showStatus(`❌ Could not refresh annotations (HTTP ${response.status}) — the data on screen was kept`, 'error');
+          return false;
         }
         
         const geojson = await response.json();
@@ -1033,14 +1039,14 @@
             });
             
             // Add label if labels are enabled
-            if (labelsVisible) {
+            if (labelsVisible && !window._catPopoutMode) { // pop-out has no visible map: labels threw and aborted the refresh
               addLabelToAnnotation(l);
             }
           });
         });
         
         // Safety net: ensure all labels are restored
-        if (labelsVisible && typeof showAllAnnotationLabels === 'function') {
+        if (labelsVisible && !window._catPopoutMode && typeof showAllAnnotationLabels === 'function') {
           showAllAnnotationLabels();
         }
         
@@ -1053,15 +1059,113 @@
         map.setView(currentCenter, currentZoom, { animate: false });
         
         console.log('✅ Annotations refreshed successfully (view preserved)');
+        return true;
         
       } catch (error) {
         console.error('Error refreshing annotations:', error);
         showStatus('Error refreshing annotations', 'error');
+        return false;
       }
     }
     
     // Expose for the multi-user poll banner's Refresh button (autosave.js)
     window.refreshAnnotationsFromDb = refreshAnnotations;
+
+    // ── Refresh map & table in place (no browser reload) ──────────────────
+    // One button/shortcut (↻ in the navbar, Alt+R, View menu, remote-change
+    // banner, pop-out) that re-pulls annotations + overlay layers and redraws
+    // the map, while keeping what the user was looking at: map view (handled
+    // by refreshAnnotations), table filter, selection and scroll position.
+    // Unsaved edits go through refreshAnnotations' save-first / confirm flow.
+    let _catRefreshing = false;
+    async function catRefreshAll() {
+      if (_catRefreshing) return false;
+      const btn = document.getElementById('refreshAllBtn');
+      _catRefreshing = true;
+      if (btn) { btn.disabled = true; btn.classList.add('is-refreshing'); }
+      try {
+        // An open segment edit would be torn down by the overlay reload.
+        if (typeof window.catOverlayEditInProgress === 'function' && window.catOverlayEditInProgress()) {
+          await catConfirm('You are editing a segment/transect shape.\n\nSave or cancel that edit (edit bar at the bottom of the map), then refresh.', { ok: 'OK', cancel: 'Close' });
+          return false;
+        }
+
+        // Remember what the user is looking at in the table.
+        const container = document.querySelector('.annotation-table-container');
+        const scroll = container ? { top: container.scrollTop, left: container.scrollLeft } : null;
+        const filterText = document.getElementById('annotationTableFilter')?.value || '';
+        const selectedIds = new Set();
+        if (window.v2Table && typeof annotations !== 'undefined') {
+          window.v2Table.selectedRows.forEach(idx => {
+            const id = annotations[idx] && (annotations[idx]._dbAnnotationId ?? annotations[idx].id);
+            if (id != null) selectedIds.add(String(id));
+          });
+        }
+
+        // 1) Annotations + table (saves pending edits first; may be cancelled).
+        const ok = await refreshAnnotations();
+        if (ok === false) return false;
+
+        // 2) Overlay layers (segments / transects); visibility + opacity are
+        //    restored per layer from catGetOverlayState.
+        let overlayCount = 0;
+        const pid = (typeof currentProjectId !== 'undefined' && currentProjectId)
+          || (typeof currentProject !== 'undefined' && currentProject && currentProject.project_id);
+        if (pid && typeof loadExistingOverlays === 'function') {
+          await loadExistingOverlays(pid);
+          overlayCount = (typeof overlayLayers !== 'undefined' && overlayLayers) ? Object.keys(overlayLayers).length : 0;
+        }
+
+        // 3) Map: fix size after layout changes, re-request imagery tiles.
+        try { map.invalidateSize(); } catch (e) { /* map not ready */ }
+        try {
+          if (typeof tifLayers !== 'undefined' && tifLayers) {
+            Object.values(tifLayers).forEach(l => { if (l && map.hasLayer(l) && typeof l.redraw === 'function') l.redraw(); });
+          }
+        } catch (e) { /* imagery redraw is best-effort */ }
+        if (typeof refreshLegend === 'function') { try { refreshLegend(); } catch (e) {} }
+
+        // 4) Put the table back the way it was.
+        if (filterText && typeof window.filterAnnotationTable === 'function') window.filterAnnotationTable(filterText);
+        if (window.v2Table && selectedIds.size) {
+          window.v2Table.clearSelection();
+          annotations.forEach((a, idx) => {
+            const id = a._dbAnnotationId ?? a.id;
+            if (id != null && selectedIds.has(String(id))) window.v2Table.addToSelection(idx);
+          });
+          window.v2Table.refreshUI();
+        }
+        if (scroll) {
+          const c = document.querySelector('.annotation-table-container');
+          if (c) { c.scrollTop = scroll.top; c.scrollLeft = scroll.left; }
+        }
+
+        document.getElementById('remoteChangeBanner')?.remove();
+        const n = annotations.length;
+        showStatus(`✅ Refreshed — ${n} annotation${n !== 1 ? 's' : ''}, ${overlayCount} overlay layer${overlayCount !== 1 ? 's' : ''}`, 'success');
+        return true;
+      } catch (error) {
+        console.error('Refresh failed:', error);
+        showStatus('❌ Refresh failed — the data on screen was kept', 'error');
+        return false;
+      } finally {
+        _catRefreshing = false;
+        if (btn) { btn.disabled = false; btn.classList.remove('is-refreshing'); }
+      }
+    }
+    window.catRefreshAll = catRefreshAll;
+
+    // Alt+R = refresh in place (F5 / Ctrl+R stay the normal browser reload).
+    // Ignored while typing so it never fires from a form field.
+    document.addEventListener('keydown', (e) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if ((e.key || '').toLowerCase() !== 'r' && e.code !== 'KeyR') return;
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (window._catPopoutMode) return; // the pop-out has its own button
+      e.preventDefault();
+      catRefreshAll();
+    });
 
     // Clear all annotations
     async function clearAllAnnotations() {

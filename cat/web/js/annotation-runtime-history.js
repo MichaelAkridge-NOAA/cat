@@ -24,7 +24,7 @@
   function whenText(iso) {
     if (!iso) return '';
     const d = new Date(iso);
-    return isNaN(d) ? String(iso) : d.toLocaleString();
+    return isNaN(d) ? String(iso) : catFormatDateTime(d);
   }
 
   function summary(props) {

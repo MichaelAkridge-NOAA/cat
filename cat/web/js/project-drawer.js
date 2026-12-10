@@ -86,7 +86,7 @@
   function fmtDate(value) {
     if (!value) return '—';
     var d = new Date(value);
-    return isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+    return isNaN(d.getTime()) ? String(value) : catFormatDateTime(d);
   }
 
   // Reuses the list's relative formatter where the page provides one, so

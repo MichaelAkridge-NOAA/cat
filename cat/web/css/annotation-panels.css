@@ -811,12 +811,17 @@ html.cat-popout-panel #layersRailBtn,
 html.cat-popout-panel #layers-resize-handle,
 html.cat-popout-panel .leaflet-container { display: none !important; }
 
+/* Flex column, one window tall: form (resizable) on top, table fills the
+   rest. !important because the panel's own show/hide code writes
+   style.display ('' / 'block'), which drops the boot script's inline value. */
 html.cat-popout-panel #annotationFormPanel {
   position: static !important;
-  display: block !important;
+  display: flex !important;
+  flex-direction: column !important;
   max-height: none !important;
-  min-height: 100vh;
-  overflow-y: auto;
+  height: 100vh !important;
+  overflow: hidden !important;
+  box-sizing: border-box;
   border-radius: 0;
   box-shadow: none;
   padding: 12px;

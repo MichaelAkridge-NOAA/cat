@@ -315,6 +315,14 @@ DDL_BLOCKS: List[str] = [
     """,
     """
     BEGIN
+        EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (sitevisitid VARCHAR2(120))';
+    EXCEPTION
+        WHEN OTHERS THEN
+            IF SQLCODE != -1430 THEN RAISE; END IF;
+    END;
+    """,
+    """
+    BEGIN
         EXECUTE IMMEDIATE 'ALTER TABLE cat_site_visits ADD (depth_bin VARCHAR2(10))';
     EXCEPTION
         WHEN OTHERS THEN
@@ -1227,6 +1235,32 @@ DDL_BLOCKS: List[str] = [
     """
     MERGE INTO cat_schema_migrations dst
     USING (SELECT '0019' AS mid, 'Field option lists for cause/condition/severity groups; severity seeded 1-5' AS descr FROM DUAL) src
+    ON (dst.migration_id = src.mid)
+    WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
+    """,
+    # -----------------------------------------------------------------
+    # Deployment-wide switches an admin can flip from User Management
+    # (cat/db/app_settings.py lists the keys and their defaults). Empty
+    # table = every switch at its default.
+    # -----------------------------------------------------------------
+    """
+    BEGIN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE cat_app_settings (
+                setting_key VARCHAR2(100) NOT NULL PRIMARY KEY,
+                setting_value VARCHAR2(4000),
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_by_user_id NUMBER
+            )
+        ]';
+    EXCEPTION
+        WHEN OTHERS THEN
+            IF SQLCODE != -955 THEN RAISE; END IF;
+    END;
+    """,
+    """
+    MERGE INTO cat_schema_migrations dst
+    USING (SELECT '0020' AS mid, 'Deployment-wide admin switches: cat_app_settings (cat buddy, cat cafe)' AS descr FROM DUAL) src
     ON (dst.migration_id = src.mid)
     WHEN NOT MATCHED THEN INSERT (migration_id, description) VALUES (src.mid, src.descr)
     """,

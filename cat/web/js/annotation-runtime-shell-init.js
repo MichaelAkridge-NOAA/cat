@@ -146,6 +146,10 @@
       if (storageBackend === 'oracle' && dbProjectId) {
         try {
           await loadProjectFromDatabase(dbProjectId);
+          // Deep link from the QC page: ?annotation_id=N selects and zooms
+          // to that annotation once its layer is on the map.
+          const focusAnnotationId = urlParams.get('annotation_id');
+          if (focusAnnotationId) _catFocusAnnotationById(focusAnnotationId);
           // Auto-save is always on in database mode (an older "disabled"
           // preference is ignored — with it off, nothing saved new work).
           startAutoSave();
@@ -1136,3 +1140,26 @@
     // ========== End Panel Layout ==========
 
     } // end if (!window._catPopoutMode) — map + drawing tools only in normal mode
+
+    // Select + zoom to the annotation with this database id (QC deep link,
+    // /annotation.html?project_id=X&annotation_id=Y). Annotations are added
+    // to the map shortly after the project loads, so retry for a few seconds.
+    function _catFocusAnnotationById(annotationId, attempt) {
+      attempt = attempt || 0;
+      const wanted = String(annotationId);
+      const index = (typeof annotations !== 'undefined' ? annotations : []).findIndex(a =>
+        a && String(a._dbAnnotationId ?? a.annotation_id ?? a.id) === wanted);
+      let onMap = false;
+      if (index >= 0 && typeof drawnItems !== 'undefined') {
+        drawnItems.eachLayer(layer => { if (layer.annotationData === annotations[index]) onMap = true; });
+      }
+      if (index >= 0 && onMap && typeof selectAnnotationForEdit === 'function') {
+        selectAnnotationForEdit(index);
+        return;
+      }
+      if (attempt < 40) {
+        setTimeout(() => _catFocusAnnotationById(annotationId, attempt + 1), 250);
+      } else {
+        console.warn('QC deep link: annotation ' + wanted + ' not found in this project');
+      }
+    }

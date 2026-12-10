@@ -131,7 +131,7 @@ async function toggleFeatureSelection(layer) {
       }
     }
     _refreshSelectionToolbar();
-    if (typeof showStatus === 'function') {
+    if (!_layerEditModeOn() && typeof showStatus === 'function') {
       showStatus(_selectedFeatures.size > 0 ? `${_selectedFeatures.size} feature(s) selected` : 'Selection cleared', 'info');
     }
     return;
@@ -158,18 +158,28 @@ async function toggleFeatureSelection(layer) {
   // visually distinguishable from a locked one.
   layer.setStyle({ dashArray: '3,3' });
 
-  const entry = { layerId, featureId, layer };
+  // Already in the session (e.g. the selection was cleared with the
+  // toolbar's ✖ Clear, which leaves the session alone, and the feature is now
+  // picked again): reuse that entry. Pushing a second item and re-taking the
+  // snapshot here would make Cancel "restore" the already-edited shape.
+  const existing = _overlayEditSession && _overlayEditSession.items.find(it => it.layer === layer);
+  const entry = existing || { layerId, featureId, layer };
+  if (!existing) layer._catTouched = false; // set by _overlayPushUndo once the feature is actually changed
   _selectedFeatures.set(key, entry);
   _setFeatureSelectedStyle(layer, true);
 
   if (!_overlayEditSession) _overlayEditSession = { items: [], snapshots: {}, dirty: false };
-  _overlayEditSession.items.push(entry);
-  _overlayEditSession.snapshots[featureId] = layer.toGeoJSON();
+  if (!existing) {
+    _overlayEditSession.items.push(entry);
+    // toGeoJSON(false): full precision. The default rounds to 6 decimals
+    // (~0.11 m), which visibly skews a 1 m segment box on Cancel/Save.
+    _overlayEditSession.snapshots[featureId] = layer.toGeoJSON(false);
+  }
   const n = _overlayEditSession.items.length;
   _openOverlayEditBarDom(`✏️ Editing ${n} feature${n > 1 ? 's' : ''} — drag to move, Alt+drag to rotate — Save or Cancel`);
 
   _refreshSelectionToolbar();
-  if (typeof showStatus === 'function') {
+  if (!_layerEditModeOn() && typeof showStatus === 'function') {
     showStatus(`${_selectedFeatures.size} feature(s) selected — drag any of them to move, Alt+drag to rotate`, 'info');
   }
 }
@@ -222,7 +232,7 @@ function _refreshSelectionToolbar() {
   bar.innerHTML = `
     <span style="font-size:11px; color:#333; font-weight:500;">${count} feature${count > 1 ? 's' : ''} selected</span>
     <span style="font-size:11px; color:#666;">— drag any of them to move together, Alt+drag to rotate</span>
-    <button class="btn btn-secondary" style="font-size:11px;padding:3px 9px;" onclick="clearFeatureSelection()">✖ Clear</button>
+    <button class="btn btn-secondary" style="font-size:11px;padding:3px 9px;" onclick="if (_layerEditModeOn()) window.catLayerEdit.clearSelection(); else clearFeatureSelection();">✖ Clear</button>
   `;
   _refreshFeatureTableChecks();
 }
@@ -270,9 +280,16 @@ function addOverlaySidebarPanel() {
       <div style="font-size: 12px; color: #495057; font-weight: 500;">
         📁 Shapefile Overlays
       </div>
-      <button onclick="openLayerManagementModal()" class="btn btn-sm" style="padding: 4px 10px; font-size: 11px; background: #fff; border: 1px solid #dee2e6; color: #495057;">
-        🗂️ Manage / Upload
-      </button>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <button id="catLayerEditToggleBtn" type="button" onclick="if (typeof catToggleLayerEditMode === 'function') catToggleLayerEditMode()"
+                class="btn btn-sm cat-le-toggle-btn" aria-pressed="false"
+                title="Edit layers: click a transect or segment to select it, then move, rotate or resize it">
+          ✏️ Edit layers
+        </button>
+        <button onclick="openLayerManagementModal()" class="btn btn-sm" style="padding: 4px 10px; font-size: 11px; background: #fff; border: 1px solid #dee2e6; color: #495057;">
+          🗂️ Manage / Upload
+        </button>
+      </div>
     </div>
     <div id="overlayLayersList" style="margin-top: 4px;">
       <!-- Loaded overlay layers will appear here -->
@@ -498,6 +515,13 @@ async function uploadOverlayFiles(fileList) {
 // layers to a map that was already reset under it.
 let _overlayLoadSeq = 0;
 
+// True while a segment/transect shape is being edited (unlock → edit bar).
+// The in-place refresh (catRefreshAll) checks this instead of letting
+// loadExistingOverlays silently throw the edit away.
+window.catOverlayEditInProgress = function () {
+  return !!(typeof _overlayEditSession !== 'undefined' && _overlayEditSession);
+};
+
 async function loadExistingOverlays(projectId) {
   const loadSeq = ++_overlayLoadSeq;
   // Discard (no save) any in-progress unlock/edit session — this is a
@@ -513,6 +537,7 @@ async function loadExistingOverlays(projectId) {
   _selectedFeatures.clear();
   const staleToolbar = document.getElementById('overlaySelectionToolbar');
   if (staleToolbar) staleToolbar.remove();
+  if (_layerEditModeOn()) window.catLayerEdit.refresh();
 
   // Clear existing layers first
   Object.keys(overlayLayers).forEach(layerId => {
@@ -549,7 +574,7 @@ async function loadExistingOverlays(projectId) {
       for (const layer of activeLayers) {
         if (loadSeq !== _overlayLoadSeq) return; // a newer load took over
         const style = layer.style || {};
-        await loadOverlayLayer(layer.layer_id, layer.layer_name, style.color || '#00ff00', layer.layer_type || null, !!layer.is_locked, style.weight || null, loadSeq);
+        await loadOverlayLayer(layer.layer_id, layer.layer_name, style.color || '#00ff00', layer.layer_type || null, !!layer.is_locked, (style.weightSetByUser && style.weight) || null, loadSeq);
       }
     }
   } catch (error) {
@@ -588,8 +613,19 @@ async function loadOverlayLayer(layerId, layerName, layerColor = '#00ff00', laye
     // A per-layer saved weight (set via the Map Layers sidebar's own line-width
     // control, persisted in style_json) wins over the type-wide preference
     // default — it's a more specific, more recent choice about this exact layer.
-    const borderWidth = savedWeight || typePrefs.borderWidth || 2;
-    const fillOpacity = typePrefs.borderOnly ? 0 : 0.2;
+    // Default 7px (testers: thin borders were hard to see). Weights written
+    // by layer generation (1 / 3) are ignored — only a weight the user set
+    // (weightSetByUser), or a preference saved since this default
+    // (borderOnlyV 2), overrides it.
+    const prefWidth = typePrefs.borderOnlyV === 2 ? typePrefs.borderWidth : null;
+    const borderWidth = savedWeight || prefWidth || 7;
+    // Segment boxes default to border only. Only a segment preference saved
+    // since that default (borderOnlyV 2) can turn the fill back on — older
+    // saved prefs all carry the previous default of false.
+    const borderOnly = layerType === 'segment'
+      ? (typePrefs.borderOnlyV === 2 ? !!typePrefs.borderOnly : true)
+      : !!typePrefs.borderOnly;
+    const fillOpacity = borderOnly ? 0 : 0.2;
     const showCentroids = !!stylePrefs.showCentroids;
 
     // Create Leaflet layer group
@@ -768,33 +804,27 @@ async function loadOverlayLayer(layerId, layerName, layerColor = '#00ff00', laye
           // meaning.
           // Fires continuously while a vertex handle is being dragged.
           layer.on('editdrag', () => _updateLiveSize(layer));
+          // A vertex handle is about to move — remember the shape first so
+          // the step can be undone on its own.
+          layer.on('editstart', () => _overlayPushUndo([layer]));
 
           layer.on('edit', () => {
-            layer.editing.disable();
-            _removeStaleEditHandles(layer);
+            // Vertex editing stays on after a drag, so several corners can be
+            // adjusted in a row (it used to switch itself off after every
+            // single vertex, needing a fresh double-click each time). Escape,
+            // Save or Cancel ends it.
             // A hand-dragged vertex changes the shape, so bring its stored
             // Width_m / Length_m / Area_m2 in line with the new geometry (they
             // used to keep their pre-edit values). Save then persists them.
-            _closeResizePopupDom();
             _refreshSizePropsFromGeometry(layer);
-            layer.setStyle({ color: layerColor, dashArray: '3,3' });
-            // Leave the final size on screen (with the type-in boxes reopened
-            // for segments, now showing the measured values) until Save/Cancel.
-            if (feature && feature.properties && 'Width_m' in feature.properties) {
-              _openResizePopup(layer, layer.feature, layerColor);
-            }
             _updateLiveSize(layer);
             _updateCentroidMarkerPosition(layer);
-            if (layer._catExitEdit) {
-              document.removeEventListener('keydown', layer._catExitEdit, true);
-              layer._catExitEdit = null;
-            }
             if (_overlayEditSession) {
               _overlayEditSession.dirty = true;
               _refreshOverlayEditBar();
             }
             if (typeof showStatus === 'function') {
-              showStatus('✏️ Vertices updated — Save or Cancel in the edit bar', 'info');
+              showStatus('✏️ Vertex moved — keep dragging corners, press Escape when done, then Save or Cancel', 'info');
             }
           });
         }
@@ -822,12 +852,18 @@ async function loadOverlayLayer(layerId, layerName, layerColor = '#00ff00', laye
       color: layerColor,
       projectColor: projectColor,
       borderWidth: borderWidth,
+      borderOnly: borderOnly,
+      weightSetByUser: !!savedWeight,
       layerType: layerType,
       featureCount: data.features.length
     };
 
     // Add to layer list UI with feature count & color
     addOverlayLayerToUI(layerId, layerName, data.features.length, layerColor, layerType, layerLocked, borderWidth);
+    // The per-layer "Border only" box used to render unchecked even when the
+    // layer was drawn without fill.
+    const _boBox = document.getElementById(`overlay_${layerId}_borderOnly`);
+    if (_boBox) _boBox.checked = borderOnly;
 
   } catch (error) {
     console.error(`Error loading overlay layer ${layerId}:`, error);
@@ -952,7 +988,9 @@ function _buildFeatureTableRows(layerId) {
     const push = (sub) => {
       if (sub._overlayFeatureId == null) return;
       const props = (sub.feature && sub.feature.properties) || {};
-      const label = props.Trans_ID ?? props.Seg_ID ?? props.name ?? props.Name ?? props.id ?? `#${sub._overlayFeatureId}`;
+      // Segments carry both their own Seg_ID and their transect's Trans_ID —
+      // show the segment's own ID (S1, S2…), not the transect's (T1H…).
+      const label = props.Seg_ID ?? props.Trans_ID ?? props.name ?? props.Name ?? props.id ?? `#${sub._overlayFeatureId}`;
       const key = _featureSelKey(sub);
       const checked = _selectedFeatures.has(key) ? 'checked' : '';
       rows.push(`
@@ -1010,11 +1048,11 @@ async function selectAllFeaturesInLayer(layerId) {
     const push = (sub) => { if (sub._overlayFeatureId != null) targets.push(sub); };
     if (geoJsonGroup.eachLayer) geoJsonGroup.eachLayer(push); else push(geoJsonGroup);
   });
-  for (const layer of targets) {
-    if (!_selectedFeatures.has(_featureSelKey(layer))) {
-      await toggleFeatureSelection(layer);
-    }
-  }
+  // Unlock requests go out in parallel — one at a time made "Select all" on
+  // a large layer visibly crawl.
+  await Promise.all(targets
+    .filter(layer => !_selectedFeatures.has(_featureSelKey(layer)))
+    .map(layer => toggleFeatureSelection(layer)));
 }
 
 /**
@@ -1083,6 +1121,7 @@ async function setOverlayBorderWidth(layerId, value) {
 
   layerData.layerGroup.setStyle({ weight });
   layerData.borderWidth = weight;
+  layerData.weightSetByUser = true;
 
   // View-only users get the live change but it stays in their browser.
   if (window.catReadOnly) return;
@@ -1092,7 +1131,7 @@ async function setOverlayBorderWidth(layerId, value) {
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ style_json: { color: layerData.projectColor || layerData.color, weight, opacity: 0.7 } })
+        body: JSON.stringify({ style_json: { color: layerData.projectColor || layerData.color, weight, weightSetByUser: true, opacity: 0.7 } })
       }
     );
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -1194,6 +1233,7 @@ async function removeOverlayLayer(layerId) {
  */
 async function saveFeatureGeometry(featureId, layerId, geoJSON, options = {}) {
   const { relock = false, silent = false } = options;
+  if (typeof window.catNoteWorkActivity === "function") window.catNoteWorkActivity(); // moving / reshaping segments is timed too
   try {
     const body = { feature: geoJSON };
     if (relock) body.is_locked = 1;
@@ -1265,7 +1305,7 @@ async function changeOverlayColor(layerId, newColor) {
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ style_json: { color: newColor, weight: layerData.borderWidth || 2, opacity: 0.7 } })
+        body: JSON.stringify({ style_json: { color: newColor, weight: layerData.borderWidth || 7, weightSetByUser: !!layerData.weightSetByUser, opacity: 0.7 } })
       }
     );
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -1408,16 +1448,25 @@ function _clearTargetsCssTransform(targets) {
   });
 }
 
-function _beginTransform(mode, layer, layerGroup, layerId, layerColor, startLatLng) {
+// opts (used by Edit layers mode, annotation-layer-edit-mode.js):
+//   items        — move/rotate just these session items instead of all of them
+//   centroid     — rotate around this point instead of the items' centroid
+//   extraVisuals — non-feature paths (the selection frame) to preview along
+//   quiet        — skip the status-bar hint and the orange drag style
+function _beginTransform(mode, layer, layerGroup, layerId, layerColor, startLatLng, opts) {
+  opts = opts || {};
   // The session (and its pre-edit snapshots) already exists — it was
   // created/extended when each feature was selected (toggleFeatureSelection),
   // not here. This just previews the drag and, on release, commits it.
-  const items = (_overlayEditSession && _overlayEditSession.items) || [];
-  items.forEach(({ layer: l }) => l.setStyle({ color: '#ff5722', weight: 4, dashArray: '4,4' }));
+  const items = opts.items || (_overlayEditSession && _overlayEditSession.items) || [];
+  // One undo step per drag.
+  _overlayPushUndo(items.map(it => it.layer));
+  if (!opts.quiet) items.forEach(({ layer: l }) => l.setStyle({ color: '#ff5722', weight: 4, dashArray: '4,4' }));
 
-  const centroid = mode === 'rotateSelection' ? _computeCentroidOfLayers(items) : null;
+  const centroid = mode === 'rotateSelection' ? (opts.centroid || _computeCentroidOfLayers(items)) : null;
 
   const targets = _collectMoveTargets(items);
+  const extraVisuals = opts.extraVisuals || [];
   const startLayerPoint = map.latLngToLayerPoint(startLatLng);
   const centroidLayerPoint = centroid ? map.latLngToLayerPoint(centroid) : null;
 
@@ -1429,6 +1478,9 @@ function _beginTransform(mode, layer, layerGroup, layerId, layerColor, startLatL
     centroid: centroid,
     startAngle: centroid ? Math.atan2(startLatLng.lng - centroid.lng, startLatLng.lat - centroid.lat) : 0,
     targets: targets,
+    extraVisuals: extraVisuals,
+    quiet: !!opts.quiet,
+    onEnd: opts.onEnd || null,
     startLayerPoint: startLayerPoint,
     centroidLayerPoint: centroidLayerPoint,
     startAnglePx: centroidLayerPoint
@@ -1447,7 +1499,7 @@ function _beginTransform(mode, layer, layerGroup, layerId, layerColor, startLatL
   const hint = mode === 'rotateSelection'
     ? '🔄 Rotating selected feature(s) around their shared center. Release to apply.'
     : '🔀 Moving selected feature(s) — release to drop.';
-  if (typeof showStatus === 'function') showStatus(hint, 'info');
+  if (!opts.quiet && typeof showStatus === 'function') showStatus(hint, 'info');
 }
 
 // Native 'mousemove' can fire far faster than the browser can afford to
@@ -1475,7 +1527,9 @@ function _onTransformMove(e) {
 
 function _applyTransformMove(latlng) {
   if (!_transformState) return;
-  const { mode, targets, startLayerPoint, centroid, centroidLayerPoint, startAnglePx } = _transformState;
+  const { mode, startLayerPoint, centroid, centroidLayerPoint, startAnglePx } = _transformState;
+  // The selection frame (Edit layers mode) previews along with the features.
+  const targets = _transformState.targets.concat(_transformState.extraVisuals || []);
   const _t0 = performance.now();
 
   try {
@@ -1567,7 +1621,7 @@ function _onTransformEnd() {
     (items || []).forEach(({ layerId: id, layer: l }) => {
       const origColor = (overlayLayers[id] && overlayLayers[id].color) || '#00ff00';
       const origWeight = (overlayLayers[id] && overlayLayers[id].borderWidth) || 2;
-      l.setStyle({ color: origColor, weight: origWeight, dashArray: '3,3' });
+      if (!st.quiet) l.setStyle({ color: origColor, weight: origWeight, dashArray: '3,3' });
       _updateCentroidMarkerPosition(l);
     });
 
@@ -1579,7 +1633,7 @@ function _onTransformEnd() {
       _refreshOverlayEditBar();
     }
     const verb = mode === 'rotateSelection' ? 'rotated' : 'moved';
-    if (typeof showStatus === 'function') showStatus(`🔀 ${(items || []).length} feature(s) ${verb} — Save or Cancel in the edit bar`, 'info');
+    if (!st.quiet && typeof showStatus === 'function') showStatus(`🔀 ${(items || []).length} feature(s) ${verb} — Save or Cancel in the edit bar`, 'info');
   } catch (err) {
     console.error('Error finishing feature transform:', err);
     if (typeof showStatus === 'function') showStatus('❌ Error saving move/rotate — see console', 'error');
@@ -1590,8 +1644,11 @@ function _onTransformEnd() {
     // style.transform), while any newly-created vertex handles are placed
     // at the real, un-displaced lat/lngs. That mismatch is what makes
     // vertices look like they're "in the wrong place" on a later edit.
-    _clearTargetsCssTransform(targets);
+    _clearTargetsCssTransform(targets.concat(st.extraVisuals || []));
     _transformState = null;
+    if (typeof st.onEnd === 'function') {
+      try { st.onEnd(); } catch (e) { console.error('Transform end hook failed:', e); }
+    }
   }
 }
 
@@ -1725,19 +1782,89 @@ function _updateCentroidMarkerPosition(layer) {
 }
 
 // ============================================================================
-// LOCK / EDIT-MODE — feature-level and layer-level
+// LOCKING
 // ============================================================================
-// Overlay features load LOCKED by default (DB column cat_overlay_features.
-// is_locked, default 1). Nothing can drag/rotate/vertex-edit a feature until
-// it's explicitly unlocked via its popup. Editing is a real session: unlock
-// -> drag/rotate/vertex-edit freely -> Save (persists + relocks) or Cancel
-// (restores original geometry + relocks). Only one session — feature or
-// whole-layer bulk move — may be active at a time (_overlayEditSession).
-//
-// The layer-level lock (cat_overlay_layers.is_locked, default 0/unlocked)
-// is a separate, persistent toggle that only gates the Ctrl+drag "move
-// whole layer" transform; it is not itself a session.
+// Overlay features load LOCKED (DB column cat_overlay_features.is_locked).
+// Selecting a feature unlocks it and enrolls it in the one edit session;
+// Save persists + relocks, Cancel restores the pre-edit geometry + relocks.
 // ============================================================================
+
+// ── Per-step undo / redo for the edit session ──
+// Each entry maps "layerId:featureId" -> a GeoJSON copy of that feature taken
+// just before one step (a drag, rotate, resize, vertex drag, nudge…). The
+// properties object is copied, never shared: toGeoJSON() hands back the live
+// feature.properties, and the resize/vertex code replaces it on change — a
+// shared object would make undo silently keep the new Width_m/Length_m.
+function _overlayCloneGeoJSON(layer) {
+  const gj = layer.toGeoJSON(false);
+  return {
+    type: 'Feature',
+    geometry: JSON.parse(JSON.stringify(gj.geometry)),
+    properties: { ...(layer.feature && layer.feature.properties ? layer.feature.properties : (gj.properties || {})) }
+  };
+}
+
+function _overlaySnapshotLayers(layers) {
+  const entry = new Map();
+  (layers || []).forEach(l => {
+    if (l && l._overlayFeatureId != null) entry.set(_featureSelKey(l), { layer: l, geojson: _overlayCloneGeoJSON(l) });
+  });
+  return entry;
+}
+
+function _overlayPushUndo(layers, opts) {
+  if (!_overlayEditSession) return;
+  const s = _overlayEditSession;
+  if (!s.undo) s.undo = [];
+  // Rapid repeats of the same kind (arrow-key nudges) fold into one step.
+  const now = Date.now();
+  if (opts && opts.coalesceKey && s._lastUndoKey === opts.coalesceKey && now - (s._lastUndoAt || 0) < 900) {
+    s._lastUndoAt = now;
+    return;
+  }
+  s._lastUndoKey = opts && opts.coalesceKey ? opts.coalesceKey : null;
+  s._lastUndoAt = now;
+  const entry = _overlaySnapshotLayers(layers);
+  if (entry.size === 0) return;
+  s.undo.push(entry);
+  if (s.undo.length > 100) s.undo.shift();
+  s.redo = [];
+  entry.forEach(({ layer }) => { layer._catTouched = true; });
+}
+
+function _overlayApplySnapshot(entry) {
+  entry.forEach(({ layer, geojson }) => {
+    if (layer.editing && layer.editing.enabled()) {
+      layer.editing.disable();
+      _removeStaleEditHandles(layer);
+    }
+    _restoreLayerFromGeoJSON(layer, geojson);
+    _updateCentroidMarkerPosition(layer);
+    const layerId = layer._overlayLayerId;
+    if (layer.getPopup && layer.getPopup()) {
+      layer.setPopupContent(_overlayFeaturePopupHtml(layer.feature, layer, overlayLayers[layerId]?.color));
+    }
+  });
+}
+
+function _overlayUndoRedo(fromKey, toKey) {
+  const s = _overlayEditSession;
+  if (!s || !s[fromKey] || s[fromKey].length === 0) return false;
+  const entry = s[fromKey].pop();
+  // Capture the current state of the same features, so the step can be
+  // replayed the other way.
+  const reverse = _overlaySnapshotLayers(Array.from(entry.values()).map(e => e.layer));
+  if (!s[toKey]) s[toKey] = [];
+  s[toKey].push(reverse);
+  s._lastUndoKey = null;
+  _overlayApplySnapshot(entry);
+  s.dirty = true;
+  _refreshOverlayEditBar();
+  return true;
+}
+
+function overlayEditUndo() { return _overlayUndoRedo('undo', 'redo'); }
+function overlayEditRedo() { return _overlayUndoRedo('redo', 'undo'); }
 
 function _overlayFeaturePopupHtml(feature, layer, layerColor) {
   const props = feature && feature.properties
@@ -1794,8 +1921,16 @@ function _overlayEditBarHtml(labelText) {
   `;
 }
 
+// Edit layers mode (annotation-layer-edit-mode.js) has its own floating bar
+// with the same Save/Cancel; while it's on, the classic bar stays hidden.
+function _layerEditModeOn() {
+  return !!(window.catLayerEdit && window.catLayerEdit.active);
+}
+
 function _openOverlayEditBarDom(labelText) {
-  _closeOverlayEditBarDom();
+  const el = document.getElementById('overlayEditBar');
+  if (el) el.remove();
+  if (_layerEditModeOn()) { window.catLayerEdit.refresh(); return; }
   document.body.insertAdjacentHTML('beforeend', _overlayEditBarHtml(labelText));
 }
 
@@ -1805,9 +1940,11 @@ function _closeOverlayEditBarDom() {
   // The edit bar closing means Save/Cancel/teardown — the readout goes with it.
   _hideLiveSize();
   _closeResizePopupDom();
+  if (_layerEditModeOn()) window.catLayerEdit.refresh();
 }
 
 function _refreshOverlayEditBar() {
+  if (_layerEditModeOn()) { window.catLayerEdit.refresh(); return; }
   if (!_overlayEditSession) return;
   const label = document.getElementById('overlayEditBarLabel');
   if (!label) return;
@@ -1853,10 +1990,15 @@ function _overlaySizeMetrics(layer) {
       // Segment rectangle, corner order as built server-side: the width edges
       // are c0-c3 and c1-c2; length runs between their midpoints.
       const [c0, c1, c2, c3] = pts;
+      const a = map.latLngToLayerPoint(mid(c0, c3));
+      const b = map.latLngToLayerPoint(mid(c1, c2));
       return {
         kind: 'rect',
         width: (d(c0, c3) + d(c1, c2)) / 2,
         length: d(mid(c0, c3), mid(c1, c2)),
+        // Whether the along-transect side (length) is horizontal on screen,
+        // so the readout can say Width/Height the way the user sees it.
+        alongHorizontal: Math.abs(b.x - a.x) >= Math.abs(b.y - a.y),
         area: _pathAreaM2(pts)
       };
     }
@@ -1872,7 +2014,11 @@ function _overlaySizeMetrics(layer) {
 function _formatOverlaySize(m) {
   if (!m) return '';
   const f = (n) => `${n.toFixed(2)} m`;
-  if (m.kind === 'rect') return `Width ${f(m.width)} · Length ${f(m.length)} · Area ${m.area.toFixed(2)} m²`;
+  if (m.kind === 'rect') {
+    const sw = m.alongHorizontal ? m.length : m.width;
+    const sh = m.alongHorizontal ? m.width : m.length;
+    return `Width ${f(sw)} · Height ${f(sh)} · Area ${m.area.toFixed(2)} m²`;
+  }
   if (m.kind === 'poly') return `Perimeter ${f(m.perimeter)} · Area ${m.area.toFixed(2)} m²`;
   return `Length ${f(m.length)}`;
 }
@@ -1969,7 +2115,7 @@ async function saveOverlayEdit() {
     // features selected and unlocked with edited geometry, no snapshot and no
     // edit bar, so the user could neither retry Save nor Cancel.
     const results = await Promise.allSettled(session.items.map(({ layerId, featureId, layer: l }) =>
-      saveFeatureGeometry(featureId, layerId, l.toGeoJSON(), { relock: true, silent: true }).then(() => {
+      saveFeatureGeometry(featureId, layerId, l.toGeoJSON(false), { relock: true, silent: true }).then(() => {
         l._catLocked = true;
         l.setStyle({ dashArray: null });
         const layerColor = overlayLayers[layerId]?.color;
@@ -2049,9 +2195,9 @@ async function cancelOverlayEdit() {
 
 // ── Resize (segments) — a quick numeric alternative to hand-dragging
 // vertices for the common "just make it wider/narrower" case. Doesn't
-// replace vertex editing (double-click still works for reshaping); this is
-// a small atomic popup (its own fetch, not part of the drag session) that
-// recomputes the whole rectangle server-side, keeping the transect chord fixed.
+// replace vertex editing (double-click still works for reshaping). The box is
+// rebuilt in place around its centre and joins the edit session (Save /
+// Cancel / undo) like every other change.
 function openOverlayResizeById(layerId, featureId) {
   const layer = _findOverlayFeatureLayer(layerId, featureId);
   if (!layer) return;
@@ -2066,26 +2212,81 @@ function _openResizePopup(layer, feature, layerColor) {
     }
     return;
   }
-  const hasLength = 'Length_m' in props;
+  // Height = the box's extent ALONG the transect (stored as Length_m; the
+  // resize endpoint takes it as length_m). Generated segments don't carry
+  // Length_m, so measure it from the rectangle when it's missing — the
+  // input used to be hidden entirely for those, leaving only Width.
+  let heightM = parseFloat(props.Length_m);
+  if (!isFinite(heightM) || heightM <= 0) heightM = _segmentHeightFromGeometry(feature);
+  const heightVal = isFinite(heightM) && heightM > 0 ? (Math.round(heightM * 100) / 100) : '';
+  // Label the two inputs by what the user SEES: "Width" is the box's
+  // horizontal side on screen, "Height" its vertical side. The stored
+  // dimensions are tied to the transect instead (Width_m = across it,
+  // Length_m = along it), so on a left-to-right transect the old labels read
+  // backwards — testers changed "Height" and watched the box get wider.
+  // The input ids keep their API meaning (WidthInput -> width_m,
+  // LengthInput -> length_m); only labels and order follow the screen.
+  const alongIsHorizontal = _segmentAlongIsHorizontal(feature);
+  const acrossInput = `<input type="number" id="overlayResizeWidthInput" value="${props.Width_m}" min="0.1" step="0.1"
+             title="Across the transect (stored as Width_m)" style="width:70px; font-size:12px; padding:2px 4px;">`;
+  const alongInput = `<input type="number" id="overlayResizeLengthInput" value="${heightVal}" min="0.1" step="0.1"
+             title="Along the transect (stored as Length_m)" style="width:70px; font-size:12px; padding:2px 4px;">`;
+  const fields = alongIsHorizontal
+    ? `<span>📏 Width (m):</span>${alongInput}<span>Height (m):</span>${acrossInput}`
+    : `<span>📏 Width (m):</span>${acrossInput}<span>Height (m):</span>${alongInput}`;
   _closeResizePopupDom();
   document.body.insertAdjacentHTML('beforeend', `
     <div id="overlayResizePopup" style="position:fixed; bottom:70px; left:50%; transform:translateX(-50%);
       z-index:10000; background:#232323; border:1px solid #444; border-radius:6px; padding:10px 14px;
       color:#eee; box-shadow:0 4px 16px rgba(0,0,0,0.4); font-size:12px; display:flex; align-items:center; gap:8px;">
-      <span>📏 Width (m):</span>
-      <input type="number" id="overlayResizeWidthInput" value="${props.Width_m}" min="0.1" step="0.1"
-             style="width:70px; font-size:12px; padding:2px 4px;">
-      ${hasLength ? `
-      <span>Length (m):</span>
-      <input type="number" id="overlayResizeLengthInput" value="${props.Length_m}" min="0.1" step="0.1"
-             style="width:70px; font-size:12px; padding:2px 4px;">
-      ` : ''}
+      ${fields}
       <button class="btn btn-primary btn-sm" onclick="_applyOverlayResize(${layer._overlayLayerId}, ${layer._overlayFeatureId})">✅ Apply</button>
       <button class="btn btn-secondary btn-sm" onclick="_closeResizePopupDom()">✖ Cancel</button>
     </div>
   `);
-  const input = document.getElementById('overlayResizeWidthInput');
-  if (input) input.focus();
+  const popup = document.getElementById('overlayResizePopup');
+  if (popup) {
+    popup.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); _applyOverlayResize(layer._overlayLayerId, layer._overlayFeatureId); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closeResizePopupDom(); }
+    });
+  }
+  const input = popup && popup.querySelector('input');
+  if (input) { input.focus(); input.select(); }
+}
+
+// True when the segment's along-transect side runs more left-right than
+// up-down on screen (compared in projected pixels, so latitude scale and
+// any map rotation-free projection are accounted for).
+function _segmentAlongIsHorizontal(feature) {
+  try {
+    const g = feature && (feature.type === 'Feature' ? feature.geometry : feature);
+    const ring = g && g.type === 'Polygon' && g.coordinates && g.coordinates[0];
+    if (!ring || ring.length < 5) return false;
+    const mid = (a, b) => L.latLng((a[1] + b[1]) / 2, (a[0] + b[0]) / 2);
+    const proj = ll => (typeof map !== 'undefined' && map && map.project) ? map.project(ll, 20) : L.point(ll.lng, -ll.lat);
+    const p0 = proj(mid(ring[0], ring[3]));
+    const p1 = proj(mid(ring[1], ring[2]));
+    return Math.abs(p1.x - p0.x) >= Math.abs(p1.y - p0.y);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Extent of a generated segment rectangle along its transect, in metres:
+// distance between the midpoints of its two width edges (corners 0–3 and
+// 1–2, the order _build_transect_geometry writes and the resize endpoint
+// relies on).
+function _segmentHeightFromGeometry(feature) {
+  try {
+    const g = feature && (feature.type === 'Feature' ? feature.geometry : feature);
+    const ring = g && g.type === 'Polygon' && g.coordinates && g.coordinates[0];
+    if (!ring || ring.length < 5) return NaN;
+    const mid = (a, b) => L.latLng((a[1] + b[1]) / 2, (a[0] + b[0]) / 2);
+    return mid(ring[0], ring[3]).distanceTo(mid(ring[1], ring[2]));
+  } catch (e) {
+    return NaN;
+  }
 }
 
 function _closeResizePopupDom() {
@@ -2094,62 +2295,48 @@ function _closeResizePopupDom() {
 }
 
 async function _applyOverlayResize(layerId, featureId) {
+  if (typeof window.catNoteWorkActivity === "function") window.catNoteWorkActivity(); // segment work is timed too
   const widthInput = document.getElementById('overlayResizeWidthInput');
   const lengthInput = document.getElementById('overlayResizeLengthInput');
   const widthM = widthInput ? parseFloat(widthInput.value) : NaN;
   if (!isFinite(widthM) || widthM <= 0) {
-    if (typeof showStatus === 'function') showStatus('⚠️ Enter a width greater than 0', 'warning');
+    if (typeof showStatus === 'function') showStatus('⚠️ Enter a width and height greater than 0', 'warning');
     return;
   }
   let lengthM = null;
   if (lengthInput) {
     lengthM = parseFloat(lengthInput.value);
     if (!isFinite(lengthM) || lengthM <= 0) {
-      if (typeof showStatus === 'function') showStatus('⚠️ Enter a length greater than 0', 'warning');
+      if (typeof showStatus === 'function') showStatus('⚠️ Enter a width and height greater than 0', 'warning');
       return;
     }
   }
   const layer = _findOverlayFeatureLayer(layerId, featureId);
   if (!layer) { _closeResizePopupDom(); return; }
   try {
-    const body = { width_m: widthM };
-    if (lengthM !== null) body.length_m = lengthM;
-    const resp = await fetch(
-      `${window.location.origin}/api/db/projects/${currentProjectId}/overlay-layers/${layerId}/features/${featureId}/width`,
-      { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-    );
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error(err.detail || 'Failed to resize');
-    }
-    const data = await resp.json();
-    if (data.feature && data.feature.feature) {
-      // The resize popup can now be opened while vertex-editing is still
-      // live (it auto-opens on double-click). Its handles were built from
-      // the pre-resize corners and _resyncEditingLatLngs only swaps the
-      // cached array reference, it doesn't move markers that already
-      // exist on screen — end the vertex-edit session outright rather
-      // than leave dangling handles at the old rectangle's corners.
-      if (layer.editing && layer.editing.enabled()) {
-        layer.editing.disable();
-        _removeStaleEditHandles(layer);
-        layer.setStyle({ color: overlayLayers[layerId]?.color, dashArray: '3,3' });
-        if (layer._catExitEdit) {
-          document.removeEventListener('keydown', layer._catExitEdit, true);
-          layer._catExitEdit = null;
-        }
+    // Resizing is part of the edit session now (it used to save straight to
+    // the database, so Cancel could not undo it): the rectangle is rebuilt
+    // here and Save persists it with everything else.
+    if (!_selectedFeatures.has(_featureSelKey(layer))) await toggleFeatureSelection(layer);
+    if (!_overlayEditSession) return;
+    // Live vertex handles were built from the old corners — end that
+    // vertex-edit session rather than leave handles at the old rectangle.
+    if (layer.editing && layer.editing.enabled()) {
+      layer.editing.disable();
+      _removeStaleEditHandles(layer);
+      layer.setStyle({ color: overlayLayers[layerId]?.color, dashArray: '3,3' });
+      if (layer._catExitEdit) {
+        document.removeEventListener('keydown', layer._catExitEdit, true);
+        layer._catExitEdit = null;
       }
-      _restoreLayerFromGeoJSON(layer, data.feature.feature);
-      layer.feature = data.feature.feature;
-      // If this feature is mid-session, its snapshot must move forward too —
-      // otherwise a later Cancel would silently undo a resize that already
-      // round-tripped to the database.
-      if (_overlayEditSession && _overlayEditSession.snapshots[featureId]) {
-        _overlayEditSession.snapshots[featureId] = data.feature.feature;
-      }
-      layer.setPopupContent(_overlayFeaturePopupHtml(layer.feature, layer, overlayLayers[layerId]?.color));
     }
-    if (typeof showStatus === 'function') showStatus('✅ Segment resized', 'success');
+    _overlayPushUndo([layer]);
+    if (!_setSegmentRectSize(layer, widthM, lengthM)) {
+      throw new Error('This shape is not a 4-corner segment box');
+    }
+    _overlayEditSession.dirty = true;
+    _refreshOverlayEditBar();
+    if (typeof showStatus === 'function') showStatus('📏 Segment resized — Save or Cancel in the edit bar', 'success');
   } catch (error) {
     console.error('Error resizing segment:', error);
     if (typeof showStatus === 'function') showStatus(`❌ ${error.message}`, 'error');
@@ -2157,6 +2344,73 @@ async function _applyOverlayResize(layerId, featureId) {
     _closeResizePopupDom();
     _hideLiveSize();
   }
+}
+
+// ── Segment rectangle geometry, in local metres ──
+// A generated segment is a 4-corner box in the order _build_transect_geometry
+// writes (and the /width endpoint and _overlaySizeMetrics rely on): the width
+// edges are c0–c3 (start) and c1–c2 (end), the length runs from the midpoint
+// of c0–c3 to the midpoint of c1–c2. These helpers work in a flat metre grid
+// around the box's centre — plenty accurate at segment scale.
+function _segmentRectFrame(layer) {
+  if (!layer || !(layer instanceof L.Polygon) || !layer.getLatLngs) return null;
+  const pts = _firstLatLngPath(layer.getLatLngs());
+  if (!pts || pts.length !== 4) return null;
+  const R = 6371008.8, rad = Math.PI / 180;
+  const lat0 = (pts[0].lat + pts[1].lat + pts[2].lat + pts[3].lat) / 4;
+  const lng0 = (pts[0].lng + pts[1].lng + pts[2].lng + pts[3].lng) / 4;
+  const k = Math.cos(lat0 * rad);
+  const toXY = ll => ({ x: (ll.lng - lng0) * rad * R * k, y: (ll.lat - lat0) * rad * R });
+  const toLL = p => L.latLng(lat0 + p.y / (rad * R), lng0 + p.x / (rad * R * k));
+  const [c0, c1, c2, c3] = pts.map(toXY);
+  const mA = { x: (c0.x + c3.x) / 2, y: (c0.y + c3.y) / 2 };
+  const mB = { x: (c1.x + c2.x) / 2, y: (c1.y + c2.y) / 2 };
+  const len = Math.hypot(mB.x - mA.x, mB.y - mA.y);
+  if (!(len > 0)) return null;
+  const u = { x: (mB.x - mA.x) / len, y: (mB.y - mA.y) / len };
+  // Perpendicular pointing from the c3 side to the c0 side.
+  let p = { x: -u.y, y: u.x };
+  if ((c0.x - c3.x) * p.x + (c0.y - c3.y) * p.y < 0) p = { x: u.y, y: -u.x };
+  const width = (Math.hypot(c0.x - c3.x, c0.y - c3.y) + Math.hypot(c1.x - c2.x, c1.y - c2.y)) / 2;
+  const centre = { x: (mA.x + mB.x) / 2, y: (mA.y + mB.y) / 2 };
+  return { toXY, toLL, u, p, centre, length: len, width };
+}
+
+// Rebuild the box at widthM x lengthM (null keeps a dimension). anchor keeps
+// one edge where it is instead of resizing about the centre: 'start' / 'end'
+// (the c0–c3 / c1–c2 edges) for length, 'plus' / 'minus' (the c0–c1 / c3–c2
+// sides) for width. Rewrites Width_m / Length_m / Area_m2 with a fresh
+// properties object (the undo/cancel snapshots keep the old one).
+function _setSegmentRectSize(layer, widthM, lengthM, anchor) {
+  const f = _segmentRectFrame(layer);
+  if (!f) return false;
+  const W = widthM != null && isFinite(widthM) && widthM > 0 ? widthM : f.width;
+  const Lm = lengthM != null && isFinite(lengthM) && lengthM > 0 ? lengthM : f.length;
+  const { u, p } = f;
+  let c = { ...f.centre };
+  if (anchor === 'start') c = { x: c.x + u.x * (Lm - f.length) / 2, y: c.y + u.y * (Lm - f.length) / 2 };
+  else if (anchor === 'end') c = { x: c.x - u.x * (Lm - f.length) / 2, y: c.y - u.y * (Lm - f.length) / 2 };
+  else if (anchor === 'plus') c = { x: c.x - p.x * (W - f.width) / 2, y: c.y - p.y * (W - f.width) / 2 };
+  else if (anchor === 'minus') c = { x: c.x + p.x * (W - f.width) / 2, y: c.y + p.y * (W - f.width) / 2 };
+  const hl = Lm / 2, hw = W / 2;
+  const corner = (su, sp) => f.toLL({ x: c.x + u.x * hl * su + p.x * hw * sp, y: c.y + u.y * hl * su + p.y * hw * sp });
+  const ring = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)];
+  const nested = layer.getLatLngs();
+  layer.setLatLngs(Array.isArray(nested[0]) ? [ring] : ring);
+  _resyncEditingLatLngs(layer);
+  _updateCentroidMarkerPosition(layer);
+  if (layer.feature) {
+    const r3 = n => Math.round(n * 1000) / 1000;
+    const props = { ...(layer.feature.properties || {}) };
+    props.Width_m = r3(W);
+    props.Length_m = r3(Lm);
+    props.Area_m2 = r3(W * Lm);
+    layer.feature.properties = props;
+    if (layer.getPopup && layer.getPopup()) {
+      layer.setPopupContent(_overlayFeaturePopupHtml(layer.feature, layer, overlayLayers[layer._overlayLayerId]?.color));
+    }
+  }
+  return true;
 }
 
 // ============================================================================
@@ -2207,6 +2461,9 @@ function startTransectDrawMode() {
   }
 
   cancelTransectDrawMode();
+  // Drawing a new transect needs plain map clicks — leave Edit layers mode
+  // (any unsaved layer edits stay pending in the classic Save/Cancel bar).
+  if (_layerEditModeOn()) window.catLayerEdit.exit({ keepSession: true });
 
   _transectDrawState = { points: [], markers: [], polyline: null };
   map.getContainer().style.cursor = 'crosshair';

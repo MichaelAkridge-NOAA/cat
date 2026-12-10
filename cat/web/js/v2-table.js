@@ -59,6 +59,8 @@
     { field: 'seglength',     label: 'Seg Length',     sortable: true,  batchFill: true,  visible: false },
     { field: 'segwidth',      label: 'Seg Width',      sortable: true,  batchFill: true,  visible: false },
     { field: 'line_length_m', label: 'Line Length (m)', sortable: true, batchFill: false, visible: false },
+    { field: 'annotation_time_seconds', label: 'Draw Time', sortable: true, batchFill: false, visible: false },
+    { field: 'edit_time_seconds', label: 'Edit Time', sortable: true, batchFill: false, visible: false },
     { field: 'rdcause1',      label: 'RD Cause 1',    sortable: true,  batchFill: true,  visible: false },
     { field: 'rd_1',          label: 'RD 1 %',        sortable: true,  batchFill: true,  visible: false },
     { field: 'rdcause2',      label: 'RD Cause 2',    sortable: true,  batchFill: true,  visible: false },
@@ -211,9 +213,11 @@
       const bText = (b.cells[cellIdx]?.textContent || '').trim();
 
       // Date sort for created_at
-      if (field === 'created_at') {
-        const aT = aText === '-' ? 0 : new Date(aText).getTime();
-        const bT = bText === '-' ? 0 : new Date(bText).getTime();
+      if (field === 'created_at' || field === 'annotation_time_seconds' || field === 'edit_time_seconds') {
+        // Sort on the raw timestamp in data-sort, not the displayed text
+        // (re-parsing a formatted date is locale/browser dependent).
+        const aT = Number(a.cells[cellIdx]?.dataset.sort) || 0;
+        const bT = Number(b.cells[cellIdx]?.dataset.sort) || 0;
         return direction === 'asc' ? aT - bT : bT - aT;
       }
       // Try numeric sort
@@ -267,6 +271,9 @@
         tableSizeMode = btn.dataset.size;
         controls.querySelectorAll('.table-size-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
+        // A preset means "size by the table again": drop any dragged height.
+        const fp = document.getElementById('annotationFormPanel');
+        if (fp) _clearFloatPanelHeight(fp);
         applyTableSize();
       });
 
@@ -284,28 +291,63 @@
         handle.title = 'Drag to resize';
         panel.insertBefore(handle, panel.firstChild);
 
-        let startY, startH;
-        handle.addEventListener('mousedown', (e) => {
+        // Dragging sets a real panel HEIGHT (via --float-panel-h + the
+        // .panel-user-sized class), and the table grows to fill it. It used
+        // to set only max-height, so the panel could never get taller than
+        // its content: with few or no annotations the drag stopped short.
+        // A CSS variable rather than inline height/max-height so the docked
+        // and pop-out layouts (which size the panel themselves) are never
+        // overridden. Double-click the handle to go back to automatic size.
+        handle.title = 'Drag to resize · double-click to reset';
+        handle.addEventListener('pointerdown', (e) => {
           e.preventDefault();
           e.stopPropagation(); // Prevent parent handlers
-          startY = e.clientY;
-          startH = panel.offsetHeight;
+          const startY = e.clientY;
+          const startH = panel.getBoundingClientRect().height;
           handle.classList.add('dragging');
-          const onMove = (ev) => {
-            const delta = startY - ev.clientY;
-            const newH = Math.max(80, Math.min(window.innerHeight * 0.85, startH + delta));
-            panel.style.maxHeight = newH + 'px';
-          };
+          handle.setPointerCapture && handle.setPointerCapture(e.pointerId);
+          const onMove = (ev) => _setFloatPanelHeight(panel, startH + (startY - ev.clientY), false);
           const onUp = () => {
             handle.classList.remove('dragging');
-            document.removeEventListener('mousemove', onMove);
-            document.removeEventListener('mouseup', onUp);
+            handle.removeEventListener('pointermove', onMove);
+            handle.removeEventListener('pointerup', onUp);
+            handle.removeEventListener('pointercancel', onUp);
+            if (panel.classList.contains('panel-user-sized')) {
+              _setFloatPanelHeight(panel, panel.getBoundingClientRect().height, true);
+            }
           };
-          document.addEventListener('mousemove', onMove);
-          document.addEventListener('mouseup', onUp);
+          handle.addEventListener('pointermove', onMove);
+          handle.addEventListener('pointerup', onUp);
+          handle.addEventListener('pointercancel', onUp);
+        });
+        handle.addEventListener('dblclick', (e) => { e.stopPropagation(); _clearFloatPanelHeight(panel); });
+
+        // Restore the last dragged height; keep it inside the window.
+        let saved = NaN;
+        try { saved = parseInt(localStorage.getItem(FLOAT_PANEL_H_KEY), 10); } catch (err) {}
+        if (isFinite(saved) && saved > 0) _setFloatPanelHeight(panel, saved, false);
+        window.addEventListener('resize', () => {
+          if (panel.classList.contains('panel-user-sized')) {
+            _setFloatPanelHeight(panel, parseFloat(panel.style.getPropertyValue('--float-panel-h')) || 0, false);
+          }
         });
       }
     }, 300);
+  }
+
+  const FLOAT_PANEL_H_KEY = 'cat_float_panel_h';
+  // Between a usable minimum and the full window below the top navbar.
+  function _setFloatPanelHeight(panel, px, persist) {
+    const maxH = Math.max(120, window.innerHeight - 60);
+    const h = Math.round(Math.max(120, Math.min(maxH, px)));
+    panel.style.setProperty('--float-panel-h', h + 'px');
+    panel.classList.add('panel-user-sized');
+    if (persist) { try { localStorage.setItem(FLOAT_PANEL_H_KEY, String(h)); } catch (e) {} }
+  }
+  function _clearFloatPanelHeight(panel) {
+    panel.classList.remove('panel-user-sized');
+    panel.style.removeProperty('--float-panel-h');
+    try { localStorage.removeItem(FLOAT_PANEL_H_KEY); } catch (e) {}
   }
 
   function applyTableSize() {
@@ -353,31 +395,54 @@
       btn.textContent = '⚙ Columns';
       btn.style.cssText = 'margin-left:8px;padding:3px 8px;font-size:11px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:4px;cursor:pointer;font-weight:600;color:#475569;';
 
-      // Dropdown
-      const dropdown = document.createElement('div');
-      dropdown.id = 'v2ColPickerDropdown';
-      dropdown.style.cssText = 'display:none;position:absolute;right:0;top:100%;z-index:5000;background:#fff;border:1px solid #d1d5db;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.15);padding:8px 0;min-width:200px;max-height:400px;overflow-y:auto;';
+      // Column chooser is a centred popup, not a dropdown. The old dropdown
+      // hung off the button with a fixed 400px height; with the table docked
+      // at the bottom of the screen it opened below the window edge and the
+      // panel clipped it, so most of the ~35 columns were unreachable.
+      // position:fixed + a multi-column grid sized to the viewport keeps
+      // every column on screen. It lives inside #annotationFormPanel (not
+      // <body>) so it also works in the pop-out window, which hides every
+      // other body child.
+      const overlay = document.createElement('div');
+      overlay.id = 'v2ColPickerDropdown';
+      overlay.className = 'v2-colpicker-overlay';
+      overlay.style.display = 'none';
+      overlay.innerHTML = `
+        <div class="v2-colpicker" role="dialog" aria-modal="true" aria-labelledby="v2ColPickerTitle">
+          <div class="v2-colpicker-head">
+            <h3 id="v2ColPickerTitle">Visible columns <span class="v2-colpicker-count"></span></h3>
+            <button type="button" class="v2-colpicker-close" title="Close (Esc)">✕</button>
+          </div>
+          <div class="v2-colpicker-tools">
+            <input type="search" class="v2-colpicker-search" placeholder="Filter columns…" autocomplete="off">
+            <span class="v2-colpicker-presets">
+              <button type="button" data-preset="all">Show all</button>
+              <button type="button" data-preset="none">Hide all</button>
+              <button type="button" data-preset="core">Core</button>
+              <button type="button" data-preset="minimal">Minimal</button>
+            </span>
+          </div>
+          <div class="v2-colpicker-grid"></div>
+          <div class="v2-colpicker-foot">
+            <span class="v2-colpicker-hint">Changes apply right away and are remembered in this browser.</span>
+            <button type="button" class="btn btn-primary btn-sm v2-colpicker-done">Done</button>
+          </div>
+        </div>`;
+      const grid = overlay.querySelector('.v2-colpicker-grid');
+      const search = overlay.querySelector('.v2-colpicker-search');
+      const countEl = overlay.querySelector('.v2-colpicker-count');
 
-      // Title row
-      dropdown.innerHTML = '<div style="padding:4px 12px 8px;font-size:12px;font-weight:700;color:#1e293b;border-bottom:1px solid #e2e8f0;">Visible Columns</div>';
-
-      // Preset buttons row
-      const presets = document.createElement('div');
-      presets.style.cssText = 'display:flex;gap:4px;padding:6px 12px;border-bottom:1px solid #e2e8f0;';
-      presets.innerHTML = `
-        <button class="col-preset-btn" data-preset="core" style="flex:1;padding:3px 6px;font-size:10px;font-weight:600;border:1px solid #cbd5e1;border-radius:3px;background:#f1f5f9;cursor:pointer;color:#475569;">Core</button>
-        <button class="col-preset-btn" data-preset="all" style="flex:1;padding:3px 6px;font-size:10px;font-weight:600;border:1px solid #cbd5e1;border-radius:3px;background:#f1f5f9;cursor:pointer;color:#475569;">All</button>
-        <button class="col-preset-btn" data-preset="minimal" style="flex:1;padding:3px 6px;font-size:10px;font-weight:600;border:1px solid #cbd5e1;border-radius:3px;background:#f1f5f9;cursor:pointer;color:#475569;">Minimal</button>
-      `;
-      dropdown.appendChild(presets);
+      const updateCount = () => {
+        const pickable = COLUMNS.filter(c => c.field !== 'actions');
+        countEl.textContent = `(${pickable.filter(c => c.visible).length} of ${pickable.length})`;
+      };
 
       // Column checkboxes
       COLUMNS.forEach((col, idx) => {
         if (col.field === 'actions') return; // always visible
         const item = document.createElement('label');
-        item.style.cssText = 'display:flex;align-items:center;gap:8px;padding:4px 12px;font-size:12px;color:#374151;cursor:pointer;';
-        item.onmouseover = () => item.style.background = '#f3f4f6';
-        item.onmouseout = () => item.style.background = '';
+        item.className = 'v2-colpicker-item';
+        item.dataset.label = (col.label || col.field).toLowerCase();
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.checked = col.visible;
@@ -386,37 +451,54 @@
           COLUMNS[idx].visible = cb.checked;
           saveColumnVisibility();
           applyColumnVisibility();
+          updateCount();
         });
         item.appendChild(cb);
         item.appendChild(document.createTextNode(col.label));
-        dropdown.appendChild(item);
+        grid.appendChild(item);
       });
 
-      // Wrap in relative container — stop propagation so clicks inside
-      // the picker don't bubble to the section header's onclick (which
-      // would collapse the annotations list and hide the table).
+      const openPicker = () => {
+        overlay.querySelectorAll('input[data-col-idx]').forEach(cb => { cb.checked = !!COLUMNS[+cb.dataset.colIdx].visible; });
+        search.value = '';
+        grid.querySelectorAll('.v2-colpicker-item').forEach(it => { it.style.display = ''; });
+        updateCount();
+        overlay.style.display = 'flex';
+        setTimeout(() => search.focus(), 30);
+      };
+      const closePicker = () => { overlay.style.display = 'none'; };
+
+      // Stop propagation so clicks don't bubble to the section header's
+      // onclick (which would collapse the annotations list).
       const wrapper = document.createElement('div');
       wrapper.style.cssText = 'position:relative;display:inline-block;';
       wrapper.addEventListener('click', (e) => e.stopPropagation());
       wrapper.appendChild(btn);
-      wrapper.appendChild(dropdown);
+      overlay.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (e.target === overlay) closePicker(); // backdrop click
+      });
+      overlay.querySelector('.v2-colpicker-close').addEventListener('click', closePicker);
+      overlay.querySelector('.v2-colpicker-done').addEventListener('click', closePicker);
+      overlay.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePicker(); }
+      });
+      search.addEventListener('input', () => {
+        const q = search.value.trim().toLowerCase();
+        grid.querySelectorAll('.v2-colpicker-item').forEach(it => {
+          it.style.display = !q || it.dataset.label.includes(q) ? '' : 'none';
+        });
+      });
+      (document.getElementById('annotationFormPanel') || document.body).appendChild(overlay);
 
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const isOpen = dropdown.style.display !== 'none';
-        dropdown.style.display = isOpen ? 'none' : 'block';
-      });
-
-      // Close on outside click
-      document.addEventListener('click', (e) => {
-        if (!wrapper.contains(e.target)) {
-          dropdown.style.display = 'none';
-        }
+        overlay.style.display === 'none' ? openPicker() : closePicker();
       });
 
       // Preset handlers
-      presets.addEventListener('click', (e) => {
-        const presetBtn = e.target.closest('.col-preset-btn');
+      overlay.querySelector('.v2-colpicker-presets').addEventListener('click', (e) => {
+        const presetBtn = e.target.closest('button[data-preset]');
         if (!presetBtn) return;
         const preset = presetBtn.dataset.preset;
 
@@ -426,14 +508,16 @@
         COLUMNS.forEach((col, idx) => {
           if (col.field === 'actions') { col.visible = true; return; }
           if (preset === 'all') col.visible = true;
+          else if (preset === 'none') col.visible = col.field === 'id'; // keep a row identifier
           else if (preset === 'core') col.visible = coreFields.includes(col.field);
           else if (preset === 'minimal') col.visible = minimalFields.includes(col.field);
           // Update checkbox
-          const cb = dropdown.querySelector(`input[data-col-idx="${idx}"]`);
+          const cb = overlay.querySelector(`input[data-col-idx="${idx}"]`);
           if (cb) cb.checked = col.visible;
         });
         saveColumnVisibility();
         applyColumnVisibility();
+        updateCount();
       });
 
       // Insert after size controls or into header
@@ -887,15 +971,16 @@
       <div class="batch-fill-content">
         <h3>⬇ Batch Fill: <span id="batchFillColName"></span></h3>
         <div class="batch-scope">
-          <label><input type="radio" name="batchScope" value="all" checked> All rows</label>
+          <label id="batchScopeSelectedLabel"><input type="radio" name="batchScope" value="selected"> Selected rows (<span id="batchScopeSelectedCount">0</span>)</label>
           <label><input type="radio" name="batchScope" value="empty"> Empty cells only</label>
+          <label><input type="radio" name="batchScope" value="all"> All rows</label>
         </div>
         <div class="batch-input-row">
           <div id="batchFillInputContainer" style="flex:1;"></div>
         </div>
         <div class="batch-fill-actions">
           <button class="btn btn-secondary" onclick="document.getElementById('v2BatchFillModal').classList.remove('active')">Cancel</button>
-          <button class="btn btn-primary" id="batchFillApplyBtn">⬇ Apply to All</button>
+          <button class="btn btn-primary" id="batchFillApplyBtn">⬇ Apply</button>
         </div>
       </div>
     `;
@@ -943,6 +1028,19 @@
       if (window.CatFieldOptions) window.CatFieldOptions.attachSuggestions(document.getElementById('batchFillValue'), field);
     }
 
+    // Scope never defaults to "All rows" any more (it used to, and wrote the
+    // value over every annotation in the project with no confirmation):
+    // selected rows if there are any, otherwise empty cells only.
+    const nSel = selectedRows.size;
+    const selLabel = document.getElementById('batchScopeSelectedLabel');
+    const selRadio = document.querySelector('input[name="batchScope"][value="selected"]');
+    document.getElementById('batchScopeSelectedCount').textContent = nSel;
+    if (selLabel) selLabel.style.display = nSel > 0 ? '' : 'none';
+    const defScope = nSel > 0 ? 'selected' : 'empty';
+    const defRadio = document.querySelector(`input[name="batchScope"][value="${defScope}"]`);
+    if (defRadio) defRadio.checked = true;
+    if (selRadio) selRadio.disabled = nSel === 0;
+
     // Wire apply button
     document.getElementById('batchFillApplyBtn').onclick = () => applyBatchFill();
 
@@ -950,8 +1048,9 @@
     setTimeout(() => document.getElementById('batchFillValue')?.focus(), 100);
   }
 
-  function applyBatchFill() {
-    if (!currentBatchField) return;
+  let _batchFillApplying = false;
+  async function applyBatchFill() {
+    if (!currentBatchField || _batchFillApplying) return;
     const valueEl = document.getElementById('batchFillValue');
     if (!valueEl) return;
     let value = valueEl.value;
@@ -962,35 +1061,60 @@
       value = value.toUpperCase();
     }
 
-    const scope = document.querySelector('input[name="batchScope"]:checked')?.value || 'all';
+    const scope = document.querySelector('input[name="batchScope"]:checked')?.value || 'empty';
 
     if (typeof annotations === 'undefined') return;
 
-    let count = 0;
+    const isEmpty = (ann) => (ann[currentBatchField] ?? '') === '';
+    let targets;
+    if (scope === 'selected') {
+      targets = [...selectedRows].map(i => annotations[i]).filter(Boolean);
+    } else {
+      // Include layers whose annotation isn't in the table array (shouldn't
+      // happen, but never leave a layer out of step with what's saved).
+      const all = new Set(annotations);
+      if (typeof drawnItems !== 'undefined') {
+        drawnItems.eachLayer(layer => { if (layer.annotationData) all.add(layer.annotationData); });
+      }
+      targets = [...all].filter(ann => scope !== 'empty' || isEmpty(ann));
+    }
+    const count = targets.length;
+    if (count === 0) {
+      if (typeof showStatus === 'function') showStatus('No rows match that scope — nothing changed', 'warning');
+      return;
+    }
+
+    const blank = String(value).trim() === '';
+    const scopeText = scope === 'selected' ? 'selected' : scope === 'empty' ? 'empty' : 'ALL';
+    const colLabel = document.getElementById('batchFillColName')?.textContent || currentBatchField;
+    const msg = blank
+      ? `Clear "${colLabel}" on ${count} ${scopeText} row${count !== 1 ? 's' : ''}?`
+      : `Set "${colLabel}" = "${value}" on ${count} ${scopeText} row${count !== 1 ? 's' : ''}?`;
+    _batchFillApplying = true;
+    let ok = false;
+    try {
+      ok = typeof window.catConfirm === 'function'
+        ? await window.catConfirm(msg, { ok: `Update ${count} row${count !== 1 ? 's' : ''}`, danger: blank || scope === 'all' })
+        : window.confirm(msg);
+    } finally {
+      _batchFillApplying = false;
+    }
+    if (!ok) return;
+
     // Flat fields are what gets saved; keep any nested copy in step. Each
     // changed annotation is marked pending — batch fill used to only flip
     // the page-wide flag, so autosave skipped every row it touched.
-    const applyTo = (ann) => {
-      const currentVal = ann[currentBatchField] ?? '';
-      if (scope === 'empty' && currentVal !== '') return false; // skip non-empty
+    const snap = (typeof _undoSnapshot === 'function') ? _undoSnapshot : (a => JSON.parse(JSON.stringify(a)));
+    const undoItems = [];
+    if (typeof window.catAddEditTime === "function") window.catAddEditTime(targets);
+    targets.forEach(ann => {
+      const prev = snap(ann);
       ann[currentBatchField] = value;
       if (ann.properties && typeof ann.properties === 'object') ann.properties[currentBatchField] = value;
       if (ann._syncStatus === 'synced') ann._syncStatus = 'pending';
-      return true;
-    };
-    const touched = new Set();
-    annotations.forEach((ann) => {
-      if (applyTo(ann)) { touched.add(ann); count++; }
+      undoItems.push({ target: ann, prev, next: snap(ann) });
     });
-
-    // Layers whose annotation isn't in the table array (shouldn't happen, but
-    // never leave a layer out of step with what's saved)
-    if (typeof drawnItems !== 'undefined') {
-      drawnItems.eachLayer(layer => {
-        const ann = layer.annotationData;
-        if (ann && !touched.has(ann)) applyTo(ann);
-      });
-    }
+    if (typeof window.undoPushBatchEdit === 'function') window.undoPushBatchEdit(undoItems, `batch fill of "${currentBatchField}"`);
 
     // Mark unsaved
     if (typeof hasUnsavedChanges !== 'undefined') {
@@ -1370,13 +1494,13 @@
           Bulk Update <span id="bulkUpdateCount" style="color:#3b82f6;">0</span> rows
         </h3>
         <div style="font-size:11px; color:#64748b; margin-bottom:12px;">
-          Every field listed below is set on every selected row. Leave a value empty to clear that field. Ctrl+Z undoes the whole update.
+          Choose a field and a value to set on every selected row. To blank a field out, tick "Clear". You'll be asked to confirm, and Ctrl+Z undoes the whole update.
         </div>
         <div id="bulkUpdateRows" style="display:flex; flex-direction:column; gap:8px; margin-bottom:10px;"></div>
         <button type="button" id="bulkUpdateAddFieldBtn" style="padding:4px 10px; background:#f1f5f9; color:#334155; border:1px dashed #94a3b8; border-radius:4px; font-size:12px; cursor:pointer; margin-bottom:16px;">+ Add field</button>
         <div class="batch-fill-actions">
           <button class="btn btn-secondary" id="bulkUpdateCancelBtn">Cancel</button>
-          <button class="btn btn-primary" id="bulkUpdateApplyBtn">Apply</button>
+          <button class="btn btn-primary" id="bulkUpdateApplyBtn" disabled>Apply</button>
         </div>
       </div>
     `;
@@ -1385,6 +1509,11 @@
     document.getElementById('bulkUpdateCancelBtn').addEventListener('click', () => modal.classList.remove('active'));
     document.getElementById('bulkUpdateApplyBtn').addEventListener('click', applyBulkUpdate);
     document.getElementById('bulkUpdateAddFieldBtn').addEventListener('click', () => _addBulkUpdateRow());
+    // Re-check whether Apply is allowed whenever anything in the rows changes.
+    const rowsEl = document.getElementById('bulkUpdateRows');
+    rowsEl.addEventListener('input', _refreshBulkApplyState);
+    rowsEl.addEventListener('change', _refreshBulkApplyState);
+    rowsEl.addEventListener('click', () => setTimeout(_refreshBulkApplyState, 0));
     // Ctrl/Cmd+Enter applies from anywhere in the dialog.
     modal.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); applyBulkUpdate(); }
@@ -1397,7 +1526,41 @@
   function _bulkChosenFields(exceptRow) {
     return Array.from(document.querySelectorAll('#bulkUpdateRows .bu-row'))
       .filter(r => r !== exceptRow)
-      .map(r => r.querySelector('.bu-field').value);
+      .map(r => r.querySelector('.bu-field').value)
+      .filter(Boolean);
+  }
+
+  // The changes the dialog would make right now: only rows with a field
+  // chosen AND either a value or an explicit "Clear" tick. A blank value no
+  // longer silently clears the field on every selected row.
+  function _collectBulkChanges() {
+    const allCaps = document.body.classList.contains('v2-allcaps');
+    const changes = [];
+    document.querySelectorAll('#bulkUpdateRows .bu-row').forEach(row => {
+      const field = row.querySelector('.bu-field').value;
+      const valueEl = row.querySelector('.bu-value');
+      const clear = !!row.querySelector('.bu-clear')?.checked;
+      if (!field || !valueEl) return;
+      let value = clear ? '' : valueEl.value;
+      if (!clear && String(value).trim() === '') return;
+      if (allCaps && typeof value === 'string') value = value.toUpperCase();
+      // Store numbers the way the table's cell editor does.
+      if (BULK_NUMERIC_FIELDS.includes(field) && String(value).trim() !== '') {
+        const num = parseFloat(value);
+        if (!isNaN(num)) value = num;
+      }
+      const col = COLUMNS.find(c => c.field === field);
+      changes.push({ field, value, clear, label: (col && col.label) || field });
+    });
+    return changes;
+  }
+
+  function _refreshBulkApplyState() {
+    const btn = document.getElementById('bulkUpdateApplyBtn');
+    if (!btn) return;
+    const n = _collectBulkChanges().length;
+    btn.disabled = n === 0;
+    btn.title = n === 0 ? 'Choose a field and enter a value (or tick Clear) first' : '';
   }
 
   // Grey out fields already used by another row so each field appears once.
@@ -1410,29 +1573,45 @@
     if (addBtn) addBtn.style.display = _bulkChosenFields(null).length >= _bulkFieldColumns().length ? 'none' : '';
   }
 
+  // Rows start with NO field chosen. It used to pre-pick the first fillable
+  // column (Species) with an empty value, so one stray Apply blanked the
+  // species of every selected row.
   function _addBulkUpdateRow(field) {
     const cols = _bulkFieldColumns();
-    const taken = new Set(_bulkChosenFields(null));
-    field = field || (cols.find(c => !taken.has(c.field)) || {}).field;
-    if (!field) return;
+    field = field || '';
     const row = document.createElement('div');
     row.className = 'bu-row';
-    row.style.cssText = 'display:grid; grid-template-columns: 170px 1fr 28px; gap:8px; align-items:start;';
+    row.style.cssText = 'display:grid; grid-template-columns: 170px 1fr 64px 28px; gap:8px; align-items:start;';
     row.innerHTML = `
       <select class="bu-field" style="${BU_INPUT_STYLE}">
+        <option value=""${field ? '' : ' selected'} disabled>— Choose a field —</option>
         ${cols.map(c => `<option value="${c.field}"${c.field === field ? ' selected' : ''}>${c.label}</option>`).join('')}
       </select>
       <div class="bu-value-wrap"></div>
+      <label class="bu-clear-wrap" title="Blank out this field on every selected row" style="display:flex; align-items:center; gap:4px; height:32px; font-size:12px; color:#b91c1c; cursor:pointer;">
+        <input type="checkbox" class="bu-clear" style="margin:0;"> Clear
+      </label>
       <button type="button" class="bu-remove" title="Remove this field" style="height:32px; border:1px solid #e2e8f0; background:#fff; color:#94a3b8; border-radius:6px; cursor:pointer;">✕</button>`;
     document.getElementById('bulkUpdateRows').appendChild(row);
-    row.querySelector('.bu-field').addEventListener('change', () => { _buildBulkValueInput(row); _refreshBulkFieldOptions(); });
+    row.querySelector('.bu-field').addEventListener('change', () => {
+      row.querySelector('.bu-clear').checked = false;
+      _buildBulkValueInput(row); _refreshBulkFieldOptions(); _refreshBulkApplyState();
+    });
+    row.querySelector('.bu-clear').addEventListener('change', (e) => {
+      const v = row.querySelector('.bu-value');
+      if (v) { v.disabled = e.target.checked; if (e.target.checked) v.value = ''; }
+      _refreshBulkApplyState();
+    });
     row.querySelector('.bu-remove').addEventListener('click', () => {
       row.remove();
       if (!document.querySelector('#bulkUpdateRows .bu-row')) _addBulkUpdateRow();
       _refreshBulkFieldOptions();
+      _refreshBulkApplyState();
     });
     _buildBulkValueInput(row);
     _refreshBulkFieldOptions();
+    _refreshBulkApplyState();
+    if (!field) setTimeout(() => row.querySelector('.bu-field')?.focus(), 50);
   }
 
   function openBulkUpdateModal() {
@@ -1448,6 +1627,12 @@
   function _buildBulkValueInput(row) {
     const field = row.querySelector('.bu-field').value;
     const wrap = row.querySelector('.bu-value-wrap');
+    const clearWrap = row.querySelector('.bu-clear-wrap');
+    if (clearWrap) clearWrap.style.visibility = field ? '' : 'hidden';
+    if (!field) {
+      wrap.innerHTML = `<div style="padding:7px 8px; font-size:12px; color:#94a3b8; font-style:italic;">Choose a field first</div>`;
+      return;
+    }
     if (_isDropdownField(field)) {
       wrap.innerHTML = `<select class="bu-value" style="${BU_INPUT_STYLE}">${_configuredDropdownOptionsHtml(field)}</select>`;
     } else if (field === 'spcode') {
@@ -1458,7 +1643,7 @@
         </div>`;
       _setupBulkSpeciesAutocomplete(wrap.querySelector('.bu-value'), wrap.querySelector('.bu-sp-dropdown'));
     } else {
-      wrap.innerHTML = `<input type="text" class="bu-value" placeholder="New value (empty = clear)" style="${BU_INPUT_STYLE}">`;
+      wrap.innerHTML = `<input type="text" class="bu-value" placeholder="New value" style="${BU_INPUT_STYLE}">`;
       // Team list (e.g. JUV_SUBSTRATE) or values used in this project.
       if (window.CatFieldOptions) window.CatFieldOptions.attachSuggestions(wrap.querySelector('.bu-value'), field);
     }
@@ -1514,29 +1699,38 @@
     });
   }
 
-  function applyBulkUpdate() {
-    if (typeof annotations === 'undefined' || window.catReadOnly) return;
-    const allCaps = document.body.classList.contains('v2-allcaps');
-    const changes = [];
-    document.querySelectorAll('#bulkUpdateRows .bu-row').forEach(row => {
-      const field = row.querySelector('.bu-field').value;
-      const valueEl = row.querySelector('.bu-value');
-      if (!field || !valueEl) return;
-      let value = valueEl.value;
-      if (allCaps && typeof value === 'string') value = value.toUpperCase();
-      // Store numbers the way the table's cell editor does.
-      if (BULK_NUMERIC_FIELDS.includes(field) && String(value).trim() !== '') {
-        const num = parseFloat(value);
-        if (!isNaN(num)) value = num;
-      }
-      changes.push({ field, value });
-    });
-    if (!changes.length) return;
+  let _bulkApplying = false;
+  async function applyBulkUpdate() {
+    if (typeof annotations === 'undefined' || window.catReadOnly || _bulkApplying) return;
+    const changes = _collectBulkChanges();
+    if (!changes.length) {
+      if (typeof showStatus === 'function') showStatus('Choose a field and enter a value (or tick Clear) first', 'warning');
+      return;
+    }
 
     const targets = [];
     selectedRows.forEach(idx => { if (annotations[idx]) targets.push(annotations[idx]); });
+    if (!targets.length) return;
+
+    // Always confirm: a bulk update rewrites every selected row at once.
+    const lines = changes.map(c => c.clear ? `• Clear ${c.label} (set to blank)` : `• Set ${c.label} = ${c.value}`);
+    const anyClear = changes.some(c => c.clear);
+    const n = targets.length;
+    const msg = `Update ${n} selected row${n !== 1 ? 's' : ''}?\n\n${lines.join('\n')}`;
+    _bulkApplying = true;
+    let ok = false;
+    try {
+      ok = typeof window.catConfirm === 'function'
+        ? await window.catConfirm(msg, { ok: `Update ${n} row${n !== 1 ? 's' : ''}`, danger: anyClear })
+        : window.confirm(msg);
+    } finally {
+      _bulkApplying = false;
+    }
+    if (!ok) return;
     const snap = (typeof _undoSnapshot === 'function') ? _undoSnapshot : (a => JSON.parse(JSON.stringify(a)));
     const undoItems = [];
+    // Time spent since the last edit, split across the updated rows.
+    if (typeof window.catAddEditTime === "function") window.catAddEditTime(targets);
     targets.forEach(ann => {
       const prev = snap(ann);
       changes.forEach(({ field, value }) => {
@@ -1787,11 +1981,12 @@
         ? `"${s.replace(/"/g, '""')}"` : s;
     };
 
-    const header = _CSV_FIELDS.map(f => escape(f.label)).join(',');
+    // Time columns show m:ss in the table but export raw seconds.
+    const header = _CSV_FIELDS.map(f => escape(/_time_seconds$/.test(f.field) ? f.label + ' (s)' : f.label)).join(',');
     const body = rows.map(ann =>
       _CSV_FIELDS.map(f => {
         const v = ann[f.field];
-        if (f.field === 'created_at' && v) return escape(new Date(v).toISOString());
+        if (f.field === 'created_at' && v) return escape(catFormatDateTime(v));
         return escape(v);
       }).join(',')
     ).join('\n');
@@ -1801,7 +1996,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `annotations_${selectedOnly && selectedRows.size > 0 ? 'selected_' : ''}${new Date().toISOString().slice(0,10)}.csv`;
+    a.download = `annotations_${selectedOnly && selectedRows.size > 0 ? 'selected_' : ''}${catFormatDate(new Date())}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     if (typeof showStatus === 'function') showStatus(`Exported ${rows.length} annotation${rows.length !== 1 ? 's' : ''} to CSV`, 'success');

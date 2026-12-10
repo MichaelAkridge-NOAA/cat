@@ -17,7 +17,7 @@
   function when(iso) {
     if (!iso) return '—';
     const d = new Date(iso);
-    return isNaN(d) ? String(iso) : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    return isNaN(d) ? String(iso) : catFormatDateTime(d);
   }
   function fmt(value, kind) {
     if (value == null) return '—';

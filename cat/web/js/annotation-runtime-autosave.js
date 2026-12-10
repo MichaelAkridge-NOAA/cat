@@ -655,7 +655,7 @@
       const items = [];
       orphans.forEach(o => (o.entry.items || []).forEach(it => { if (!alreadySaved(it)) items.push(it); }));
       const newest = Math.max(...orphans.map(o => o.entry.savedAt || 0));
-      const when = newest ? new Date(newest).toLocaleString() : 'an earlier session';
+      const when = newest ? catFormatDateTime(newest) : 'an earlier session';
       const discardKeys = () => orphans.forEach(o => { try { localStorage.removeItem(o.key); } catch (e) { /* ignore */ } });
 
       if (items.length === 0) { discardKeys(); return; }
@@ -975,8 +975,12 @@
       refreshBtn.style.cssText = 'background:#3498db;border:none;color:#fff;padding:3px 10px;border-radius:4px;cursor:pointer;font-size:12px;';
       refreshBtn.onclick = async () => {
         banner.remove();
-        if (typeof refreshAnnotationsFromDb === 'function') {
-          try { await refreshAnnotationsFromDb(); }
+        // Same in-place refresh as the navbar ↻ (annotations + overlays +
+        // map redraw, keeping view/filter/selection); table-only fallback.
+        const doRefresh = typeof window.catRefreshAll === 'function' ? window.catRefreshAll
+          : (typeof refreshAnnotationsFromDb === 'function' ? refreshAnnotationsFromDb : null);
+        if (doRefresh) {
+          try { await doRefresh(); }
           catch (e) { console.warn('Refresh failed:', e); }
         }
       };

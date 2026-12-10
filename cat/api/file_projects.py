@@ -7,7 +7,7 @@ from fastapi import APIRouter, UploadFile, File, HTTPException, Body
 from fastapi.responses import JSONResponse
 from pathlib import Path
 from typing import Dict, List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 import subprocess
@@ -214,7 +214,7 @@ async def upload_project(file: UploadFile = File(...)):
         
         # Store project in memory
         project_data["project_id"] = project_id
-        project_data["uploaded_at"] = datetime.now().isoformat()
+        project_data["uploaded_at"] = datetime.now(timezone.utc).isoformat()
         project_data["loaded_annotations"] = annotations_data
         active_projects[project_id] = project_data
         
@@ -289,7 +289,7 @@ async def save_annotations(
             "cruise": project.get("cruise"),
             "year": project.get("year"),
             "region": project.get("region"),
-            "last_modified": datetime.now().isoformat(),
+            "last_modified": datetime.now(timezone.utc).isoformat(),
             "annotation_count": len(annotations_list),
             "annotations": annotations_list
         }
@@ -358,7 +358,7 @@ async def save_combined(
             "tif_files": project.get("tif_files"),
             "shapefiles": project.get("shapefiles", []),
             "metadata": project.get("metadata", {}),
-            "last_modified": datetime.now().isoformat(),
+            "last_modified": datetime.now(timezone.utc).isoformat(),
             "annotation_count": len(annotations_list),
             "annotations": annotations_list
         }

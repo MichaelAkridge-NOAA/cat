@@ -118,11 +118,66 @@
     .qc-legend .qc-status-dot { width: 16px; height: 16px; margin-right: 4px; }
     .qc-count-cell { text-align: right; font-variant-numeric: tabular-nums; }
 
-    #qcEmpty, #qcError {
+    /* Attribute checks */
+    .qc-help { font-size: 13px; color: var(--cat-ink-soft); margin: -6px 0 var(--cat-space-3); line-height: 1.5; }
+    .qc-rules { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--cat-space-3); }
+    button.qc-rule {
+      font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px 4px 8px; border-radius: 4px; border: 1px solid var(--cat-border); border-left-width: 4px;
+      background: var(--cat-surface); color: var(--cat-ink);
+    }
+    button.qc-rule .qc-rule-count {
+      font-variant-numeric: tabular-nums; font-weight: 700; min-width: 1.5em; text-align: right;
+    }
+    button.qc-rule--critical { border-left-color: var(--qc-critical); }
+    button.qc-rule--warning { border-left-color: var(--qc-warning); }
+    button.qc-rule.is-hit.qc-rule--critical { background: rgba(181, 9, 9, 0.06); }
+    button.qc-rule.is-hit.qc-rule--warning { background: rgba(194, 133, 12, 0.08); }
+    button.qc-rule.is-off { opacity: 0.5; text-decoration: line-through; background: var(--cat-surface-alt); }
+    button.qc-rule:focus-visible { outline: 2px solid var(--cat-primary); outline-offset: 1px; }
+    .qc-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--cat-border); margin-bottom: var(--cat-space-3); }
+    .qc-tab {
+      background: none; border: none; padding: 8px 14px; font: inherit; font-size: 14px; font-weight: 600;
+      color: var(--cat-ink-soft); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+      display: inline-flex; align-items: center; gap: 8px;
+    }
+    .qc-tab.active { color: var(--cat-ink); border-bottom-color: var(--cat-primary); }
+    .qc-tab:focus-visible { outline: 2px solid var(--cat-primary); outline-offset: -2px; }
+    .qc-tab-count {
+      font-size: 11px; font-weight: 700; min-width: 20px; padding: 1px 7px; border-radius: 10px;
+      background: var(--cat-surface-alt); color: var(--cat-ink-soft); font-variant-numeric: tabular-nums;
+    }
+    .qc-tab-count.has-critical { background: var(--qc-critical); color: #fff; }
+    .qc-tab-count.has-warning { background: var(--qc-warning); color: #fff; }
+    .qc-group-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--cat-space-2); margin-bottom: var(--cat-space-3); }
+    button.qc-group-card {
+      font: inherit; text-align: left; cursor: pointer; background: var(--cat-surface); color: var(--cat-ink);
+      border: 1px solid var(--cat-border); border-left-width: 4px; border-radius: var(--cat-radius); padding: 8px 12px;
+    }
+    button.qc-group-card.lv-critical { border-left-color: var(--qc-critical); }
+    button.qc-group-card.lv-warning { border-left-color: var(--qc-warning); }
+    button.qc-group-card.lv-ok { border-left-color: var(--qc-ok); }
+    .qc-group-card .g-name { font-weight: 700; font-size: 13px; }
+    .qc-group-card .g-num { font-size: 22px; font-weight: 800; margin: 2px 0; }
+    .qc-group-card .g-sub { font-size: 12px; color: var(--cat-ink-soft); }
+    .qc-attr-bar {
+      display: flex; flex-wrap: wrap; gap: var(--cat-space-3); align-items: center; margin-bottom: var(--cat-space-3);
+    }
+    .qc-attr-bar input[type="search"] {
+      padding: 7px 10px; border: 1px solid var(--cat-border); border-radius: var(--cat-radius);
+      font-size: 13px; min-width: 260px; background: var(--cat-surface); color: var(--cat-ink);
+    }
+    .qc-attr-bar .grow { flex: 1; }
+    #qcAttrCount { font-size: 13px; color: var(--cat-ink-soft); }
+    table.qc-table td.qc-rule-cell { white-space: normal; }
+    table.qc-table td.qc-rule-cell .qc-flag { white-space: normal; }
+
+    #qcEmpty, #qcError, #qcAttrEmpty {
       font-size: 14px; color: var(--cat-ink-soft); text-align: center; padding: var(--cat-space-5) var(--cat-space-3);
     }
     #qcError { color: var(--cat-error); }
   </style>
+  <script src="js/cat-date-utils.js?v=v19"></script>
 </head>
 <body>
   <div class="header-band">
@@ -131,7 +186,7 @@
       <div class="brand">
         <span class="acronym">CAT</span>
         <span class="full-name">QC Dashboard</span>
-        <span class="tagline">Annotation completeness &amp; consistency across projects — missing species/condition and unrecognized species codes.</span>
+        <span class="tagline">Annotation completeness &amp; consistency across projects — missing species/condition, unrecognized codes and cross-field attribute checks.</span>
       </div>
     </div>
   </div>
@@ -183,6 +238,41 @@
           <tbody id="qcProjectRows"></tbody>
         </table>
         <div id="qcEmpty" style="display:none;">No projects match these filters.</div>
+      </div>
+
+      <h2 class="qc-section-title">Attribute checks</h2>
+      <p class="qc-help">
+        Cross-field rules run on every annotation in the selected projects, grouped into tabs. <strong>NA</strong>
+        means blank, and a comparison with a blank value is false (Oracle semantics). <em>Open</em> jumps to the
+        annotation.
+      </p>
+      <div class="qc-tabs" id="qcTabs" role="tablist" aria-label="Check groups"></div>
+      <p class="qc-help" id="qcTabHint"></p>
+      <div id="qcRules" class="qc-rules" aria-label="Attribute rules"></div>
+      <div class="qc-attr-bar">
+        <input type="search" id="qcAttrFilter" placeholder="Filter by project, analyst, site, species, rule…" aria-label="Filter flagged annotations">
+        <span id="qcAttrCount"></span>
+        <span class="grow"></span>
+        <button type="button" class="cat-btn cat-btn--outline" id="qcAttrCsv">Download flagged CSV</button>
+      </div>
+      <div class="qc-table-wrap">
+        <table class="qc-table">
+          <thead>
+            <tr>
+              <th>Project</th>
+              <th>Colony ID</th>
+              <th>Analyst</th>
+              <th>Site</th>
+              <th>Transect</th>
+              <th>Segment</th>
+              <th>SPCODE</th>
+              <th>Failed checks</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="qcAttrRows"></tbody>
+        </table>
+        <div id="qcAttrEmpty" style="display:none;">No annotations fail the active checks.</div>
       </div>
     </main>
 

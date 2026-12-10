@@ -460,7 +460,7 @@
       ['Region', site.region || '—'],
       ['Depth', { S: 'Shallow', M: 'Medium', D: 'Deep' }[site.depth_bin] || site.depth_bin || '—'],
     ];
-    if (v.survey_date) rows.push(['Survey date', v.survey_date]);
+    if (v.survey_date) rows.push(['Survey date', catFormatDate(v.survey_date)]);
     if (v.mission_id) rows.push(['Mission', v.mission_id]);
     if (v.cruise_leg) rows.push(['Cruise', v.cruise_leg]);
     if (v.survey_type) rows.push(['Survey type', v.survey_type]);
@@ -509,7 +509,7 @@
       }
       return '<div class="pd-asset">' +
         '<div class="pd-asset-head"><span class="pd-asset-name">' +
-          esc(visit.survey_date || 'Date not recorded') + '</span>' +
+          esc((visit.survey_date ? catFormatDate(visit.survey_date) : '') || 'Date not recorded') + '</span>' +
           (visit.depth_bin ? '<span class="pd-tag">' + esc(visit.depth_bin) + '</span>' : '') +
         '</div>' +
         (details ? '<div class="pd-sub">' + details + '</div>' : '') +

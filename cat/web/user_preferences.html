@@ -33,6 +33,7 @@
     .overlay-pref-inline { display: flex; align-items: center; gap: 8px; font-weight: 400; margin: 6px 0 6px 24px; font-size: 13px; }
     .overlay-pref-inline input[type="number"] { width: auto; }
   </style>
+  <script src="js/cat-date-utils.js?v=v19"></script>
 </head>
 <body>
   <div class="container">
@@ -103,7 +104,7 @@
         </label>
         <label class="overlay-pref-inline">
           Border width
-          <input type="number" id="segBorderWidth" min="1" max="10" value="2" style="width:60px;">
+          <input type="number" id="segBorderWidth" min="1" max="10" value="7" style="width:60px;">
           <span style="color:var(--cat-ink-soft);">px</span>
         </label>
       </div>
@@ -119,7 +120,7 @@
         </label>
         <label class="overlay-pref-inline">
           Border width
-          <input type="number" id="transBorderWidth" min="1" max="10" value="2" style="width:60px;">
+          <input type="number" id="transBorderWidth" min="1" max="10" value="7" style="width:60px;">
           <span style="color:var(--cat-ink-soft);">px</span>
         </label>
       </div>
@@ -159,8 +160,8 @@
     var _currentPreferences = {};
 
     var OVERLAY_DEFAULTS = {
-      segment:  { colorOverride: '', color: '#1e90ff', borderOnly: false, borderWidth: 2 },
-      transect: { colorOverride: '', color: '#ff8c00', borderOnly: false, borderWidth: 2 },
+      segment:  { colorOverride: '', color: '#1e90ff', borderOnly: true, borderWidth: 7 },
+      transect: { colorOverride: '', color: '#ff8c00', borderOnly: false, borderWidth: 7 },
       showCentroids: false
     };
 
@@ -203,13 +204,13 @@
 
         document.getElementById('segColorOverrideOn').checked = !!seg.colorOverride;
         document.getElementById('segColor').value = seg.colorOverride || seg.color;
-        document.getElementById('segBorderOnly').checked = !!seg.borderOnly;
-        document.getElementById('segBorderWidth').value = seg.borderWidth || 2;
+        document.getElementById('segBorderOnly').checked = seg.borderOnlyV === 2 ? !!seg.borderOnly : true;
+        document.getElementById('segBorderWidth').value = (seg.borderOnlyV === 2 && seg.borderWidth) || 7;
 
         document.getElementById('transColorOverrideOn').checked = !!trans.colorOverride;
         document.getElementById('transColor').value = trans.colorOverride || trans.color;
         document.getElementById('transBorderOnly').checked = !!trans.borderOnly;
-        document.getElementById('transBorderWidth').value = trans.borderWidth || 2;
+        document.getElementById('transBorderWidth').value = (trans.borderOnlyV === 2 && trans.borderWidth) || 7;
 
         document.getElementById('overlayShowCentroids').checked = !!ov.showCentroids;
       });
@@ -221,13 +222,17 @@
           colorOverride: document.getElementById('segColorOverrideOn').checked
             ? document.getElementById('segColor').value : '',
           borderOnly: document.getElementById('segBorderOnly').checked,
-          borderWidth: parseInt(document.getElementById('segBorderWidth').value, 10) || 2
+          // v2 = borderOnly was chosen with border-only as the default; older
+          // saved prefs carry the old default (false) and are ignored.
+          borderOnlyV: 2,
+          borderWidth: parseInt(document.getElementById('segBorderWidth').value, 10) || 7
         },
         transect: {
           colorOverride: document.getElementById('transColorOverrideOn').checked
             ? document.getElementById('transColor').value : '',
           borderOnly: document.getElementById('transBorderOnly').checked,
-          borderWidth: parseInt(document.getElementById('transBorderWidth').value, 10) || 2
+          borderOnlyV: 2,
+          borderWidth: parseInt(document.getElementById('transBorderWidth').value, 10) || 7
         },
         showCentroids: document.getElementById('overlayShowCentroids').checked
       };
